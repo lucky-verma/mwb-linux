@@ -169,7 +169,7 @@ var vkMap = map[int32]uint16{
 	vkOEMMinus: KEY_MINUS, vkOEMDot: KEY_DOT, vkOEM2: KEY_SLASH,
 	vkOEM3: KEY_GRAVE, vkOEM4: KEY_LEFTBRACE, vkOEM5: KEY_BACKSLASH,
 	vkOEM6: KEY_RIGHTBRACE, vkOEM7: KEY_APOSTROPHE,
-	vkOEM102: KEY_102ND, // common on ISO keyboards (< > |)
+	vkOEM102: KEY_102ND, // ISO < > | key; also the ABNT2 \ | key (scancode 0x56)
 }
 
 var layoutVKOverrides = map[string]map[int32]uint16{
@@ -195,12 +195,16 @@ var layoutVKOverrides = map[string]map[int32]uint16{
 		key(vkOEMPlus, KEY_SLASH), key(vkOEMComma, KEY_M), key(vkOEM102, KEY_102ND),
 	),
 	"br": profile(
-		// ABNT2: the dedicated / ? extra key reaches the Linux br(abnt2) layout
-		// as KEY_RO. The base US map would send it to KEY_102ND, which br maps
-		// to \ |. Two VKs arrive for this key from different hosts: VK_PA1
-		// (stock MWB on Windows Brazilian layouts) and VK_OEM_102.
+		// ABNT2: the dedicated / ? key (left of the right Shift, Windows
+		// scancode 0x73) arrives as VK_PA1 from stock MWB on Windows
+		// Brazilian layouts and must land on KEY_RO — the br(abnt2) xkb
+		// <AB11> slash/question key; the base US map drops VK_PA1 as
+		// unknown.
+		//
+		// VK_OEM_102 deliberately has no override here: on Windows Brazilian
+		// layouts it is the \ | key (left of Z, scancode 0x56), and br types
+		// \ | from <LSGT>, so the base KEY_102ND mapping is already correct.
 		key(vkPA1, KEY_RO),
-		key(vkOEM102, KEY_RO),
 	),
 	"es": profile(
 		key(vkOEM5, KEY_GRAVE), key(vkOEM4, KEY_MINUS), key(vkOEM6, KEY_EQUAL),
@@ -312,7 +316,7 @@ func usedKeyCodes() []uint16 {
 		seen[code] = struct{}{}
 	}
 	// Layout profiles can target codes the base US map never references
-	// (br sends VK_OEM_102 to KEY_RO); the virtual keyboard must declare
+	// (br sends VK_PA1 to KEY_RO); the virtual keyboard must declare
 	// them or the kernel discards the injected events.
 	for _, overrides := range layoutVKOverrides {
 		for _, code := range overrides {

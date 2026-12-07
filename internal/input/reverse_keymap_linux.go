@@ -25,9 +25,9 @@ func KeyCodeToVK(code uint16) (int32, bool) {
 // ABNT2 / ? key (KEY_RO) must forward as VK_PA1, and on AZERTY the key
 // captured as KEY_SEMICOLON is M and must forward as VK_M.
 //
-// Profiles may map several VKs to one keycode (br: VK_PA1 and VK_OEM_102 both
-// target KEY_RO); the smallest VK wins so the outbound choice is deterministic
-// and matches what a stock MWB Windows host puts on the wire.
+// Profiles may map several VKs to one keycode; the smallest VK wins so the
+// outbound choice is deterministic and matches what a stock MWB Windows host
+// puts on the wire.
 func KeyCodeToVKForLayout(code uint16, layout string) (int32, bool) {
 	if overrides, ok := normalizedLayoutOverrides(layout); ok {
 		best, found := int32(0), false

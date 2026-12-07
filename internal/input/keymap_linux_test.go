@@ -169,13 +169,15 @@ func TestVKToKeyCodeForBrazilianLayout(t *testing.T) {
 		vk   int32
 		want uint16
 	}{
-		// ABNT2: the dedicated / ? extra key must land on KEY_RO — the
-		// br(abnt2) xkb <AB11> slash/question key. The base US map would
-		// target KEY_102ND, which br maps to \ |. VK_PA1 is what stock MWB
-		// on Windows Brazilian layouts sends (observed on the wire);
-		// VK_OEM_102 is the documented alternative for this key.
+		// ABNT2: the dedicated / ? key (left of the right Shift) must land on
+		// KEY_RO — the br(abnt2) xkb <AB11> slash/question key. VK_PA1 is what
+		// stock MWB on Windows Brazilian layouts sends for it (scancode 0x73,
+		// observed on the wire).
 		{"VK_PA1_slash_question", 0xC1, KEY_RO},
-		{"VK_OEM_102_slash_question", 0xE2, KEY_RO},
+		// VK_OEM_102 is the \ | key on Windows Brazilian layouts (scancode
+		// 0x56, left of Z). It must keep the base KEY_102ND mapping — br
+		// types \ | from <LSGT>.
+		{"VK_OEM_102_backslash", 0xE2, KEY_102ND},
 		// VK_OEM_2 is the ; : key on ABNT2 (US / position); base mapping.
 		{"VK_OEM_2_semicolon", 0xBF, KEY_SLASH},
 		// ç and the dead keys ride the base US-position map unchanged.
@@ -201,6 +203,12 @@ func TestKeyCodeToVKForBrazilianLayout(t *testing.T) {
 	// for KEY_RO and would silently drop the key.
 	if vk, ok := KeyCodeToVKForLayout(KEY_RO, "br"); !ok || vk != 0xC1 {
 		t.Errorf("KeyCodeToVKForLayout(KEY_RO, br) = %#X, %v; want 0xC1, true", vk, ok)
+	}
+	// The local \ | key (captured as KEY_102ND) forwards as VK_OEM_102 — the
+	// VK Windows Brazilian layouts expect for it (scancode 0x56) — through
+	// the base map.
+	if vk, ok := KeyCodeToVKForLayout(KEY_102ND, "br"); !ok || vk != 0xE2 {
+		t.Errorf("KeyCodeToVKForLayout(KEY_102ND, br) = %#X, %v; want 0xE2, true", vk, ok)
 	}
 	// Keys outside the br profile still resolve through the base map.
 	if vk, ok := KeyCodeToVKForLayout(KEY_A, "br"); !ok || vk != 0x41 {
