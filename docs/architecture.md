@@ -100,8 +100,9 @@ remain tracked for retry at the next cleanup boundary. This does not detect
 screen locks or guarantee lock-screen wake/input support.
 
 Keyboard packets do not carry hardware scan codes or Unicode text. The
-`keyboard_layout` profile handles common Windows layouts; unknown layouts use
-the US-compatible mapping.
+`keyboard_layout` profile handles common Windows layouts (both directions in
+bidirectional mode: inbound VK -> evdev injection and outbound evdev -> VK
+capture); unknown layouts use the US-compatible mapping.
 
 ### Linux to Windows
 

@@ -43,6 +43,10 @@ func CanonicalKeyboardLayout(layout string) string {
 		return "fr"
 	case layout == "be" || layout == "belgian":
 		return "be"
+	case layout == "br" || layout == "bra" || layout == "brazilian" ||
+		layout == "brazilian-abnt2" || layout == "abnt" || layout == "abnt2" ||
+		layout == "pt-br":
+		return "br"
 	case layout == "es" || layout == "spa" || layout == "spanish" || strings.HasPrefix(layout, "es-"):
 		return "es"
 	case layout == "la" || layout == "latam" || layout == "latin-american" || layout == "es-419":

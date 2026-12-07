@@ -141,6 +141,11 @@ func TestCanonicalKeyboardLayout(t *testing.T) {
 		"Latin-American": "es",
 		"it-IT":          "it",
 		"en-GB":          "gb",
+		"br":             "br",
+		"BRA":            "br",
+		"pt_BR":          "br",
+		"abnt":           "br",
+		"ABNT2":          "br",
 		"Portuguese":     "pt",
 		"Norwegian":      "nordic",
 		"Danish":         "nordic",
@@ -155,5 +160,77 @@ func TestCanonicalKeyboardLayout(t *testing.T) {
 		if got := CanonicalKeyboardLayout(input); got != want {
 			t.Errorf("CanonicalKeyboardLayout(%q) = %q, want %q", input, got, want)
 		}
+	}
+}
+
+func TestVKToKeyCodeForBrazilianLayout(t *testing.T) {
+	tests := []struct {
+		name string
+		vk   int32
+		want uint16
+	}{
+		// ABNT2: the dedicated / ? key (left of the right Shift) must land on
+		// KEY_RO — the br(abnt2) xkb <AB11> slash/question key. VK_PA1 is what
+		// stock MWB on Windows Brazilian layouts sends for it (scancode 0x73,
+		// observed on the wire).
+		{"VK_PA1_slash_question", 0xC1, KEY_RO},
+		// VK_OEM_102 is the \ | key on Windows Brazilian layouts (scancode
+		// 0x56, left of Z). It must keep the base KEY_102ND mapping — br
+		// types \ | from <LSGT>.
+		{"VK_OEM_102_backslash", 0xE2, KEY_102ND},
+		// VK_OEM_2 is the ; : key on ABNT2 (US / position); base mapping.
+		{"VK_OEM_2_semicolon", 0xBF, KEY_SLASH},
+		// ç and the dead keys ride the base US-position map unchanged.
+		{"VK_OEM_1_ccedilla", 0xBA, KEY_SEMICOLON},
+		{"VK_OEM_3_apostrophe", 0xC0, KEY_GRAVE},
+		{"VK_OEM_4_dead_acute", 0xDB, KEY_LEFTBRACE},
+		{"VK_OEM_7_dead_tilde", 0xDE, KEY_APOSTROPHE},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := VKToKeyCodeForLayout(tt.vk, "br")
+			if !ok || got != tt.want {
+				t.Errorf("VKToKeyCodeForLayout(0x%X, br) = %d, %v; want %d, true", tt.vk, got, ok, tt.want)
+			}
+		})
+	}
+}
+
+func TestKeyCodeToVKForBrazilianLayout(t *testing.T) {
+	// Host direction: the physical / ? key captured from a local ABNT2
+	// keyboard is evdev 89 (KEY_RO) and must forward as VK_PA1 — the VK a
+	// stock MWB Windows host sends for this key; the base map has no entry
+	// for KEY_RO and would silently drop the key.
+	if vk, ok := KeyCodeToVKForLayout(KEY_RO, "br"); !ok || vk != 0xC1 {
+		t.Errorf("KeyCodeToVKForLayout(KEY_RO, br) = %#X, %v; want 0xC1, true", vk, ok)
+	}
+	// The local \ | key (captured as KEY_102ND) forwards as VK_OEM_102 — the
+	// VK Windows Brazilian layouts expect for it (scancode 0x56) — through
+	// the base map.
+	if vk, ok := KeyCodeToVKForLayout(KEY_102ND, "br"); !ok || vk != 0xE2 {
+		t.Errorf("KeyCodeToVKForLayout(KEY_102ND, br) = %#X, %v; want 0xE2, true", vk, ok)
+	}
+	// Keys outside the br profile still resolve through the base map.
+	if vk, ok := KeyCodeToVKForLayout(KEY_A, "br"); !ok || vk != 0x41 {
+		t.Errorf("KeyCodeToVKForLayout(KEY_A, br) = %#X, %v; want 0x41, true", vk, ok)
+	}
+	if vk, ok := KeyCodeToVKForLayout(KEY_SLASH, "br"); !ok || vk != 0xBF {
+		t.Errorf("KeyCodeToVKForLayout(KEY_SLASH, br) = %#X, %v; want 0xBF, true", vk, ok)
+	}
+	// Unknown layout: same as the base map — KEY_RO stays unmapped.
+	if _, ok := KeyCodeToVKForLayout(KEY_RO, "unsupported"); ok {
+		t.Errorf("KeyCodeToVKForLayout(KEY_RO, unsupported) = ok, want false")
+	}
+}
+
+func TestUsedKeyCodesIncludeLayoutProfiles(t *testing.T) {
+	used := make(map[uint16]bool)
+	for _, code := range usedKeyCodes() {
+		used[code] = true
+	}
+	// The virtual keyboard must declare KEY_RO or the kernel discards the
+	// injected / ? events on br clients.
+	if !used[KEY_RO] {
+		t.Errorf("usedKeyCodes() missing KEY_RO (%d)", KEY_RO)
 	}
 }
