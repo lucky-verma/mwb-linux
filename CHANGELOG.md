@@ -26,6 +26,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 - Send clipboard images larger than 1 MB over the clipboard channel, process
   incoming images as raw bytes, and detect distinct screenshots of equal size.
+- Accept the cursor when the Windows machine's own mouse crosses back while the
+  Linux cursor was left on the Windows screen. It was rejected by the tracked
+  position, leaving no visible cursor on Linux. Ignored `MachineSwitched`
+  packets are now logged at info level.
 
 ## [0.6.3] - 2026-09-15
 

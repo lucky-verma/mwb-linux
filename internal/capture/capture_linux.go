@@ -51,6 +51,10 @@ const (
 	remoteEntryFraction = 5243
 	rearmDistance       = 20
 	remoteReturnMargin  = 32
+
+	// Once our own pointer has been still this long, an arrival must come from
+	// the remote machine's own mouse, not from us pushing into its far edge.
+	remoteMotionIdle = 500 * time.Millisecond
 )
 
 type inputEvent struct {
@@ -89,6 +93,7 @@ type Capturer struct {
 	lastSwitch    time.Time                 // debounce outgoing switches
 	switchSent    time.Time                 // when we last sent switch packets
 	lastActivated time.Time                 // when cursor last arrived on this machine
+	lastMotion    time.Time                 // when our own pointer last moved the remote cursor
 	remoteX       int32                     // virtual cursor position on remote (pixels)
 	remoteY       int32                     // virtual cursor position on remote (pixels)
 	remoteW       int32                     // detected remote screen width
@@ -245,6 +250,11 @@ func (c *Capturer) AcceptsReclaim(requestX int32) bool {
 // compatible with the edge this Linux screen shares with the remote. Windows can
 // emit MachineSwitched from the remote machine's far edge if its matrix wraps or
 // is rotated; that must not bring local control back.
+//
+// The tracked position only describes our own pointer. If that pointer is idle,
+// the remote machine's own mouse made the crossing, so the position is
+// irrelevant: PowerToys sends MachineSwitched once, and rejecting it would leave
+// this cursor captured and invisible until the local mouse is moved back.
 func (c *Capturer) AcceptsActivation() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -256,6 +266,10 @@ func (c *Capturer) AcceptsActivation() bool {
 	remoteW := c.remoteW
 	if remoteW <= 0 {
 		remoteW = defaultRemoteWidth
+	}
+
+	if !c.lastMotion.IsZero() && time.Since(c.lastMotion) >= remoteMotionIdle {
+		return true
 	}
 
 	// A smaller landing must not fall inside the accepted return margin.
@@ -609,6 +623,7 @@ func (c *Capturer) switchToRemote(y int32) bool {
 		return false
 	}
 	c.lastSwitch = now
+	c.lastMotion = now
 
 	normalizedY := y - screen.Y
 	if normalizedY < 0 {
@@ -969,6 +984,9 @@ func (c *Capturer) handleRelWithMultiplier(ev inputEvent, multiplier float64) {
 	defer c.mu.Unlock()
 	if c.active {
 		return
+	}
+	if ev.Code == relX || ev.Code == relY {
+		c.lastMotion = time.Now()
 	}
 
 	switch ev.Code {
