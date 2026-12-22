@@ -754,16 +754,25 @@ func (c *Capturer) setIsolation(grab bool) (changed, total int) {
 	if apply == nil {
 		apply = setGrab
 	}
+	// Each device gets its own goroutine because releasing a grab blocks in the
+	// kernel for about 20 ms. One after another, a desktop with 14 keyboard and
+	// pointer nodes left the mouse frozen for 300 ms on every return.
+	var wg sync.WaitGroup
 	for _, d := range pending {
-		if err := apply(d.file, grab); err != nil {
-			slog.Warn("set input isolation", "device", d.file.Name(), "grab", grab, "err", err)
-			continue
-		}
-		c.mu.Lock()
-		d.grabbed = grab
-		c.mu.Unlock()
-		changed++
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := apply(d.file, grab); err != nil {
+				slog.Warn("set input isolation", "device", d.file.Name(), "grab", grab, "err", err)
+				return
+			}
+			c.mu.Lock()
+			d.grabbed = grab
+			changed++
+			c.mu.Unlock()
+		}()
 	}
+	wg.Wait()
 	return changed, total
 }
 

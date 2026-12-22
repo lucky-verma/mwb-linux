@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -432,17 +433,17 @@ func TestApplyIsolation_LateCallerCannotUndoNewerState(t *testing.T) {
 func TestSetIsolation_SkipsDevicesAlreadyInTargetState(t *testing.T) {
 	c, _ := newFakeIsolated(t, 12)
 
-	var calls int
-	c.setGrabFn = func(*os.File, bool) error { calls++; return nil }
+	var issued atomic.Int32
+	c.setGrabFn = func(*os.File, bool) error { issued.Add(1); return nil }
 
 	if changed, total := c.setIsolation(true); changed != 12 || total != 12 {
 		t.Fatalf("first grab: changed=%d total=%d, want 12/12", changed, total)
 	}
-	if calls != 12 {
+	if calls := issued.Load(); calls != 12 {
 		t.Fatalf("first grab issued %d ioctls, want 12", calls)
 	}
 
-	calls = 0
+	issued.Store(0)
 	changed, total := c.setIsolation(true)
 	if changed != 0 {
 		t.Errorf("redundant grab changed %d devices, want 0", changed)
@@ -450,7 +451,7 @@ func TestSetIsolation_SkipsDevicesAlreadyInTargetState(t *testing.T) {
 	if total != 12 {
 		t.Errorf("total = %d, want 12", total)
 	}
-	if calls != 0 {
+	if calls := issued.Load(); calls != 0 {
 		t.Errorf("redundant grab issued %d ioctls; already-grabbed devices must be skipped "+
 			"or the kernel answers EBUSY and the count is wrong", calls)
 	}
@@ -488,5 +489,34 @@ func TestApplyIsolation_ConvergesUnderConcurrentSwitches(t *testing.T) {
 	c.applyIsolation()
 	if got := grabbedCount(); got != 0 {
 		t.Errorf("after settling on cursor-local: %d still grabbed", got)
+	}
+}
+
+// Releasing a grab blocks in the kernel, so one device must not wait for the
+// next: the local mouse stays frozen until its own release has finished.
+func TestSetIsolation_ReleasesDevicesConcurrently(t *testing.T) {
+	const n = 14
+	c, grabbedCount := newFakeIsolated(t, n)
+	c.setIsolation(true)
+
+	var waiting sync.WaitGroup
+	waiting.Add(n)
+	c.setGrabFn = func(*os.File, bool) error {
+		waiting.Done()
+		waiting.Wait() // returns only once every device is being released
+		return nil
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		c.setIsolation(false)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("devices are released one at a time")
+	}
+	if got := grabbedCount(); got != 0 {
+		t.Fatalf("%d devices still grabbed", got)
 	}
 }
