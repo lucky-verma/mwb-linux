@@ -170,10 +170,10 @@ func TestVKToKeyCodeForBrazilianLayout(t *testing.T) {
 		want uint16
 	}{
 		// ABNT2: the dedicated / ? key (left of the right Shift) must land on
-		// KEY_RO — the br(abnt2) xkb <AB11> slash/question key. VK_PA1 is what
+		// KEY_RO — the br(abnt2) xkb <AB11> slash/question key. VK_ABNT_C1 is what
 		// stock MWB on Windows Brazilian layouts sends for it (scancode 0x73,
 		// observed on the wire).
-		{"VK_PA1_slash_question", 0xC1, KEY_RO},
+		{"VK_ABNT_C1_slash_question", 0xC1, KEY_RO},
 		// VK_OEM_102 is the \ | key on Windows Brazilian layouts (scancode
 		// 0x56, left of Z). It must keep the base KEY_102ND mapping — br
 		// types \ | from <LSGT>.
@@ -198,7 +198,7 @@ func TestVKToKeyCodeForBrazilianLayout(t *testing.T) {
 
 func TestKeyCodeToVKForBrazilianLayout(t *testing.T) {
 	// Host direction: the physical / ? key captured from a local ABNT2
-	// keyboard is evdev 89 (KEY_RO) and must forward as VK_PA1 — the VK a
+	// keyboard is evdev 89 (KEY_RO) and must forward as VK_ABNT_C1 — the VK a
 	// stock MWB Windows host sends for this key; the base map has no entry
 	// for KEY_RO and would silently drop the key.
 	if vk, ok := KeyCodeToVKForLayout(KEY_RO, "br"); !ok || vk != 0xC1 {
@@ -232,5 +232,34 @@ func TestUsedKeyCodesIncludeLayoutProfiles(t *testing.T) {
 	// injected / ? events on br clients.
 	if !used[KEY_RO] {
 		t.Errorf("usedKeyCodes() missing KEY_RO (%d)", KEY_RO)
+	}
+}
+
+// On these layouts Windows puts the - _ key where the US layout has / ?.
+func TestMinusKeyOnLayoutsWhereItSitsOnUSSlash(t *testing.T) {
+	for _, layout := range []string{"de", "es", "it", "pt", "nordic", "ch", "nl"} {
+		if code, ok := VKToKeyCodeForLayout(vkOEMMinus, layout); !ok || code != KEY_SLASH {
+			t.Errorf("%s: VK_OEM_MINUS = %d, %v; want KEY_SLASH", layout, code, ok)
+		}
+		if vk, ok := KeyCodeToVKForLayout(KEY_SLASH, layout); !ok || vk != vkOEMMinus {
+			t.Errorf("%s: KEY_SLASH = %#X, %v; want VK_OEM_MINUS", layout, vk, ok)
+		}
+	}
+}
+
+// A key captured on Linux must map to a VK that the same profile maps back to
+// that key. A profile that moves a VK away from its US position without filling
+// the gap breaks this and sends the wrong character in both directions.
+func TestLayoutProfilesRoundTrip(t *testing.T) {
+	for layout := range layoutVKOverrides {
+		for _, code := range usedKeyCodes() {
+			vk, ok := KeyCodeToVKForLayout(code, layout)
+			if !ok {
+				continue // key does not exist on this layout
+			}
+			if back, _ := VKToKeyCodeForLayout(vk, layout); back != code {
+				t.Errorf("%s: key %d sends %#X, which maps back to key %d", layout, code, vk, back)
+			}
+		}
 	}
 }
