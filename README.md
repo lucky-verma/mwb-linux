@@ -326,6 +326,15 @@ Run the setup permissions commands above, then log out and back in.
 
 Ensure `xclip` is installed: `sudo apt install xclip`
 
+If text and small images work but large screenshots or files never arrive from
+Windows, check the firewall on Linux. Windows opens a new connection to TCP port
+15100 on the Linux machine for those, and a blocked connection leaves nothing in
+the `mwb` log. With ufw, for a Windows machine at 192.168.1.20:
+
+```bash
+sudo ufw allow from 192.168.1.20 to any port 15100:15101 proto tcp
+```
+
 ### Disable clipboard sharing
 
 Set `clipboard = false` in `config.toml`, or run with `-no-clipboard`. The Linux
