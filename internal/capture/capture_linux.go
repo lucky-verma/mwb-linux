@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"log/slog"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -68,8 +69,10 @@ type inputEvent struct {
 	Value int32
 }
 
-// ScreenInfo holds screen dimensions.
+// ScreenInfo is the position and size of a screen on the X11 desktop.
 type ScreenInfo struct {
+	X      int32
+	Y      int32
 	Width  int32
 	Height int32
 }
@@ -129,7 +132,8 @@ func New(conn *network.Conn, screen ScreenInfo, edgeSide string) *Capturer {
 		remoteW:   defaultRemoteWidth,
 		remoteH:   defaultRemoteHeight,
 		accelMult: defaultAccelMultiplier,
-		canSwitch: true, // allow first switch immediately
+		// canSwitch stays false until the pointer has been away from the edge: on
+		// a reconnect it can still rest where it left for the remote.
 	}
 }
 
@@ -190,13 +194,13 @@ func (c *Capturer) SafeEntryPosition() (x, y int32) {
 	inset := entryInset(c.screen.Width)
 	switch c.edgeSide {
 	case "left":
-		x = inset
+		x = c.screen.X + inset
 	case "right":
-		x = c.screen.Width - inset
+		x = c.screen.X + c.screen.Width - inset
 	default:
-		x = c.screen.Width / 2
+		x = c.screen.X + c.screen.Width/2
 	}
-	return x, y
+	return x, c.screen.Y + y
 }
 
 // recenter runs before releasing grabbed input on every local return path.
@@ -479,6 +483,36 @@ func (c *Capturer) refreshDevices() {
 	}
 }
 
+// edgeDistance is how far x is from the side shared with the remote, in pixels.
+func (c *Capturer) edgeDistance(x int32) int32 {
+	switch c.edgeSide {
+	case "left":
+		return x - c.screen.X
+	case "right":
+		return c.screen.X + c.screen.Width - 1 - x
+	default:
+		return math.MaxInt32 // no such edge, so it is never reached
+	}
+}
+
+// reachedEdge reports whether the pointer moved to the shared edge. It has to
+// have been away from it first, which prevents loops after a return.
+func (c *Capturer) reachedEdge(x int32) bool {
+	distance := c.edgeDistance(x)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if distance > rearmDistance {
+		c.canSwitch = true
+	}
+	return c.canSwitch && distance <= 1
+}
+
+// entryFraction converts a local height into a share of the remote's height.
+func (c *Capturer) entryFraction(y int32) float64 {
+	y = max(0, min(c.screen.Height-1, y-c.screen.Y))
+	return float64(y) / float64(c.screen.Height)
+}
+
 // pollCursorEdge checks the actual cursor position and triggers switches.
 func (c *Capturer) pollCursorEdge() {
 	slog.Info("edge polling started", "edge", c.edgeSide, "screenWidth", c.screen.Width)
@@ -509,38 +543,7 @@ func (c *Capturer) pollCursorEdge() {
 				errCount = 0
 			}
 
-			// Track whether cursor has been away from the edge since activation
-			// This prevents loops: cursor must move inward first, then back to edge
-			c.mu.Lock()
-			edgeZone := int32(rearmDistance) // pixels from edge — must move this far inward to re-arm
-			switch c.edgeSide {
-			case "left":
-				if x > edgeZone {
-					c.canSwitch = true
-				}
-			case "right":
-				if x < c.screen.Width-edgeZone {
-					c.canSwitch = true
-				}
-			}
-			canSwitch := c.canSwitch
-			c.mu.Unlock()
-
-			switched := false
-			if canSwitch {
-				switch c.edgeSide {
-				case "left":
-					if x <= 1 {
-						switched = true
-					}
-				case "right":
-					if x >= c.screen.Width-1 {
-						switched = true
-					}
-				}
-			}
-
-			if switched {
+			if c.reachedEdge(x) {
 				now := time.Now()
 				if now.Sub(c.lastSwitch) < 100*time.Millisecond {
 					continue
@@ -550,7 +553,8 @@ func (c *Capturer) pollCursorEdge() {
 				slog.Info("screen edge hit, switching to remote", "edge", c.edgeSide, "x", x, "y", y)
 
 				// Map local Y to remote entry point (proportional)
-				entryY := int32(float64(y) / float64(c.screen.Height) * 65535)
+				entryFraction := c.entryFraction(y)
+				entryY := int32(entryFraction * 65535)
 
 				c.mu.Lock()
 				c.active = false
@@ -560,7 +564,7 @@ func (c *Capturer) pollCursorEdge() {
 				// Use the same pixel position for the initial burst and motion.
 				pixelX, entryX := c.remoteEntryLocked()
 				c.remoteX = pixelX
-				c.remoteY = int32(float64(y) / float64(c.screen.Height) * float64(c.remoteH))
+				c.remoteY = int32(entryFraction * float64(c.remoteH))
 				c.canReturn = false // must move away from return edge first
 				c.mu.Unlock()
 

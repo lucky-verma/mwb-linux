@@ -20,9 +20,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   Linux cursor was left on the Windows screen. It was rejected by the tracked
   position, leaving no visible cursor on Linux. Ignored `MachineSwitched`
   packets are now logged at info level.
+- Request a large Windows clipboard right away when its announcement arrives
+  just after the cursor. It used to wait for the next crossing, so pasting on
+  Linux gave the previous clipboard.
 - Release grabbed devices in parallel when the cursor returns to Linux. The
   local mouse stayed frozen for about 20 ms per keyboard and pointer device,
   around 300 ms on a desktop with 14 of them.
+- Keep the cursor height when crossing with several monitors. The position of
+  the monitor next to Windows was ignored, so the cursor jumped up or down if
+  the monitors were not aligned at the top.
+- With `-edge right`, cross at the right side of the desktop, not at the right
+  side of the first monitor.
+- Do not send the cursor back to Windows right after a reconnect because it was
+  still resting on the edge.
 
 ## [0.6.4] - 2026-11-24
 
