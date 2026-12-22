@@ -16,6 +16,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 - Map the `-` key on the Spanish, Italian, Portuguese, Nordic, Swiss, and Dutch
   layouts. It landed on the wrong key.
+- Accept the cursor when the Windows machine's own mouse crosses back while the
+  Linux cursor was left on the Windows screen. It was rejected by the tracked
+  position, leaving no visible cursor on Linux. Ignored `MachineSwitched`
+  packets are now logged at info level.
 - Request a large Windows clipboard right away when its announcement arrives
   just after the cursor. It used to wait for the next crossing, so pasting on
   Linux gave the previous clipboard.
