@@ -43,11 +43,29 @@ make check
 > section in [docs/architecture.md](docs/architecture.md). Those rules protect
 > input recovery, shutdown, and cursor ownership.
 
+### Testing changes to input or cursor handling
+
+- Tests must not grab real devices. Stub `findDevicesFn` or `setGrabFn` on the
+  `Capturer`; CI has no input devices and cannot catch this for you.
+- When running tests from someone else's branch, use a container, which has no
+  access to your keyboard and mouse:
+
+  ```bash
+  docker run --rm -v "$PWD":/src -w /src golang:1 go test -race ./...
+  ```
+- Changes to capture, input, or cursor handling need a live run against
+  Windows before merge. Include what you tested on and, if switching is
+  affected, the `took=` values from the `released local input devices` lines.
+  Above 100 ms, the stall is visible.
+
 ## Code Style
 
 - Follow standard Go conventions (`gofmt`)
 - Use `slog` for structured logging
 - Add debug-level logs for protocol details, info-level for user-visible events
+- Never log typed keys, clipboard contents, or the security key at any level.
+  People paste `mwb -debug` output into public issues. The code of a key with no
+  mapping is the one exception
 - Keep changes focused and add tests for behavior changes
 
 ## Architecture
@@ -68,10 +86,5 @@ Start with the [documentation index](docs/README.md). The
 
 ## Reporting Issues
 
-Please include:
-
-- Your Linux distribution and version
-- Go version (`go version`)
-- PowerToys version on Windows
-- Debug logs (`mwb -debug`)
-- Steps to reproduce
+Use the bug report form. It asks for the details that decide most reports:
+versions, desktop, X11 or Wayland, and which computer's mouse you were using.

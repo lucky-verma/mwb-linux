@@ -20,6 +20,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   Linux cursor was left on the Windows screen. It was rejected by the tracked
   position, leaving no visible cursor on Linux. Ignored `MachineSwitched`
   packets are now logged at info level.
+- Release grabbed devices in parallel when the cursor returns to Linux. The
+  local mouse stayed frozen for about 20 ms per keyboard and pointer device,
+  around 300 ms on a desktop with 14 of them.
 
 ## [0.6.4] - 2026-11-24
 

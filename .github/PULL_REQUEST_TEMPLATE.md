@@ -22,6 +22,7 @@
 - [ ] After switch → return: local mouse and keyboard both work again
 - [ ] `kill -9` the process mid-switch, while the cursor is on the remote: local input must come back on its own (the kernel drops EVIOCGRAB when the fd closes)
 - [ ] Log line on switch reads `grabbed local input devices count=N of=N` — a lower count means a device leaked to the local display
+- [ ] `took=` on the matching `released` line stays under 100 ms (paste a few values)
 - [ ] The physical power button still works while the cursor is on the remote
 - [ ] Remote typing and clicking still land locally (mwb's own uinput devices must never be grabbed)
 
@@ -29,6 +30,7 @@
 
 - [ ] Public text and metadata do not include private hostnames, usernames, machine names, internal paths, private domains, or personal email addresses
 - [ ] Package/release metadata uses an intentional public contact address
+- [ ] New log lines contain no typed keys, clipboard contents, or security key, at any level
 - [ ] No mutex held when calling a method that also acquires that mutex
 - [ ] `isGrabTarget` classifies by capability bitmask, never by vendor or product name
 - [ ] Virtual (uinput) devices are excluded from grabbing

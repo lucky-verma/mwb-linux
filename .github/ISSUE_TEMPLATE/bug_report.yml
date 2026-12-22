@@ -1,0 +1,71 @@
+name: Bug report
+description: Something does not work as expected
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: Include the steps to reproduce it.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: mwb version
+      description: Output of `mwb version`
+    validations:
+      required: true
+  - type: input
+    id: powertoys
+    attributes:
+      label: PowerToys version on Windows
+    validations:
+      required: true
+  - type: input
+    id: distro
+    attributes:
+      label: Linux distribution and desktop
+      placeholder: Ubuntu 24.04, GNOME 46
+    validations:
+      required: true
+  - type: dropdown
+    id: session
+    attributes:
+      label: Session type
+      description: Output of `echo $XDG_SESSION_TYPE`
+      options:
+        - x11
+        - wayland
+        - not sure
+    validations:
+      required: true
+  - type: dropdown
+    id: mouse
+    attributes:
+      label: Whose mouse or keyboard were you using?
+      options:
+        - The Windows computer's
+        - The Linux computer's (mwb -bidi)
+        - Both
+        - Does not apply
+    validations:
+      required: true
+  - type: dropdown
+    id: stopped
+    attributes:
+      label: Does it still happen with mwb stopped?
+      options:
+        - "No"
+        - "Yes"
+        - Does not apply
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log output
+      description: >-
+        Run `mwb -debug` and paste the lines around the problem. Remove host
+        names, addresses and file paths you do not want public. The log does not
+        contain clipboard contents or typed text, only the codes of keys mwb
+        could not map.
+      render: text
