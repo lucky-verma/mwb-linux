@@ -3,8 +3,8 @@ name: Test
 on:
   push:
     branches: [main]
+  # No branch filter: PRs into long-lived feature branches need tests too.
   pull_request:
-    branches: [main]
 
 permissions:
   contents: read

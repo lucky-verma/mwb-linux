@@ -50,6 +50,10 @@ const (
 	remoteEntryFraction = 5243
 	rearmDistance       = 20
 	remoteReturnMargin  = 32
+
+	// Neither machine follows the mouse while devices are being switched, so
+	// anything longer than this is felt as a stall at the screen edge.
+	slowIsolation = 100 * time.Millisecond
 )
 
 type inputEvent struct {
@@ -719,7 +723,9 @@ func (c *Capturer) applyIsolation() {
 		c.refreshDevices()
 	}
 
+	start := time.Now()
 	changed, total := c.setIsolation(suppress)
+	took := time.Since(start)
 	if changed == 0 {
 		return // already in the desired state
 	}
@@ -727,7 +733,10 @@ func (c *Capturer) applyIsolation() {
 	if suppress {
 		verb = "grabbed"
 	}
-	slog.Info(verb+" local input devices", "count", changed, "of", total)
+	slog.Info(verb+" local input devices", "count", changed, "of", total, "took", took.Round(time.Millisecond))
+	if took > slowIsolation {
+		slog.Warn("switching input devices was slow; the mouse is frozen meanwhile", "took", took.Round(time.Millisecond))
+	}
 }
 
 // setIsolation grabs or releases only the devices not already in that state and
@@ -752,7 +761,7 @@ func (c *Capturer) setIsolation(grab bool) (changed, total int) {
 
 	apply := c.setGrabFn
 	if apply == nil {
-		apply = setGrab
+		apply = defaultSetGrab
 	}
 	// Each device gets its own goroutine because releasing a grab blocks in the
 	// kernel for about 20 ms. One after another, a desktop with 14 keyboard and
