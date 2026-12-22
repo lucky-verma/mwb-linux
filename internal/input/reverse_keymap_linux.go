@@ -22,7 +22,7 @@ func KeyCodeToVK(code uint16) (int32, bool) {
 // KeyCodeToVKForLayout maps an evdev keycode captured from the local keyboard
 // to the Windows VK that selects the same physical key on the remote machine.
 // Layout profile remaps take priority over the base US map — e.g. under br the
-// ABNT2 / ? key (KEY_RO) must forward as VK_PA1, and on AZERTY the key
+// ABNT2 / ? key (KEY_RO) must forward as VK_ABNT_C1, and on AZERTY the key
 // captured as KEY_SEMICOLON is M and must forward as VK_M.
 //
 // Profiles may map several VKs to one keycode; the smallest VK wins so the
