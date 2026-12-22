@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- `br` keyboard layout for Brazilian ABNT2 keyboards.
+
+### Changed
+- `keyboard_layout` now also applies to keys sent from Linux to Windows in
+  bidirectional mode. They were always sent with the US mapping.
+
+### Fixed
+- Map the `-` key on the Spanish, Italian, Portuguese, Nordic, Swiss, and Dutch
+  layouts. It landed on the wrong key.
+
 ## [0.6.4] - 2026-11-24
 
 ### Fixed
