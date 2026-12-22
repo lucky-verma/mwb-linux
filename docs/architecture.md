@@ -148,8 +148,10 @@ These rules prevent failures that are difficult to recover from or reproduce:
   waits for monitor goroutines to exit.
 - The tracked device set must be refreshed before isolation so newly connected
   hardware cannot leak local movement while Windows owns the cursor.
-- Return packets must match the configured shared edge. A packet from another
-  edge must not reclaim the Linux cursor.
+- While the local pointer is driving the remote cursor, return packets must match
+  the configured shared edge. A packet from another edge must not reclaim the
+  Linux cursor. Once the local pointer has been idle for 500 ms, a
+  `MachineSwitched` comes from the remote machine's own mouse and is accepted.
 - The cursor must move away from an edge before switching can re-arm. This gate
   prevents immediate bounce loops in both directions.
 

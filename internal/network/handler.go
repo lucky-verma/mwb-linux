@@ -75,7 +75,7 @@ func (h *Handler) HandlePacket(pkt *protocol.Packet) {
 		h.handleKeyboard(pkt)
 	case protocol.MachineSwitched:
 		if h.ShouldActivate != nil && !h.ShouldActivate() {
-			slog.Debug("MachineSwitched ignored — remote cursor is not on our shared edge", "src", pkt.Src)
+			slog.Info("MachineSwitched ignored — remote cursor is not on our shared edge", "src", pkt.Src)
 			return
 		}
 		slog.Info("MachineSwitched: cursor switched to us", "src", pkt.Src)
