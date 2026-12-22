@@ -165,6 +165,10 @@ func isGrabTarget(f *os.File) bool {
 	return true
 }
 
+// defaultSetGrab is what a Capturer without its own setGrabFn uses. Tests replace
+// it so that none of them can grab real hardware by accident.
+var defaultSetGrab = setGrab
+
 // setGrab acquires or releases the exclusive grab on one device.
 //
 // Releasing a device that is not currently grabbed returns EINVAL; that is the

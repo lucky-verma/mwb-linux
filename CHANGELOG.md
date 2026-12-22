@@ -19,6 +19,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Request a large Windows clipboard right away when its announcement arrives
   just after the cursor. It used to wait for the next crossing, so pasting on
   Linux gave the previous clipboard.
+- Release grabbed devices in parallel when the cursor returns to Linux. The
+  local mouse stayed frozen for about 20 ms per keyboard and pointer device,
+  around 300 ms on a desktop with 14 of them.
 
 ## [0.6.4] - 2026-11-24
 
