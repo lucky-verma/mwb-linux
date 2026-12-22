@@ -9,10 +9,14 @@ import (
 
 // The local cursor was left on the remote screen and the remote machine's own
 // mouse then crossed back. The tracked position never moves in that case.
+//
+// Device discovery is stubbed in both tests: switching to the remote grabs every
+// input device it finds, including those of the machine running the tests.
 func TestAcceptsActivationFromRemoteMouseWhileOursIsIdle(t *testing.T) {
 	for _, edge := range []string{"left", "right"} {
 		c := New(nil, ScreenInfo{Width: 1280, Height: 800}, edge)
 		c.pointer = &recordingPointer{}
+		c.findDevicesFn = func() ([]string, error) { return nil, nil }
 		if !c.switchToRemote(400) {
 			t.Fatalf("%s: switch refused", edge)
 		}
@@ -32,6 +36,7 @@ func TestAcceptsActivationFromRemoteMouseWhileOursIsIdle(t *testing.T) {
 func TestOwnMotionAtFarEdgeRestartsIdleTimer(t *testing.T) {
 	c := New(nil, ScreenInfo{Width: 1280, Height: 800}, "left")
 	c.pointer = &recordingPointer{}
+	c.findDevicesFn = func() ([]string, error) { return nil, nil }
 	c.switchToRemote(400)
 	c.canReturn = true
 	c.lastMotion = time.Now().Add(-time.Minute)

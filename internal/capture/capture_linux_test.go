@@ -87,6 +87,7 @@ func (p *blockingPointer) Close() {
 func TestRunUsesPersistentPointerAndStopClosesIt(t *testing.T) {
 	pointer := &blockingPointer{started: make(chan struct{}), closed: make(chan struct{})}
 	c := New(nil, ScreenInfo{Width: 1920, Height: 1080}, "left")
+	c.backendName = "x11" // auto picks the real portal inside a Wayland session
 	c.pointer = pointer
 	c.findDevicesFn = func() ([]string, error) { return nil, nil }
 
