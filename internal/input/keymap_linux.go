@@ -113,7 +113,10 @@ const (
 	KEY_RIGHTMETA  uint16 = 126
 	KEY_COMPOSE    uint16 = 127
 	KEY_102ND      uint16 = 86
-	KEY_MAX        uint16 = 0x2ff
+	// KEY_RO is the ABNT2 special / ? key (br(abnt2) xkb <AB11>). The code
+	// doubles as the JIS Ro key slot, which is how ABNT2 keyboards wire it.
+	KEY_RO  uint16 = 89
+	KEY_MAX uint16 = 0x2ff
 )
 
 const (
@@ -136,6 +139,9 @@ const (
 	vkOEM7     int32 = 0xDE
 	vkOEM8     int32 = 0xDF
 	vkOEM102   int32 = 0xE2
+	// vkABNTC1 (VK_ABNT_C1): Windows Brazilian layouts map the ABNT2 / ? key
+	// (scancode 0x73) to this VK, so stock MWB Windows hosts send it on the wire.
+	vkABNTC1 int32 = 0xC1
 )
 
 // vkMap maps Windows VK codes to Linux evdev KEY_ codes.
@@ -163,7 +169,7 @@ var vkMap = map[int32]uint16{
 	vkOEMMinus: KEY_MINUS, vkOEMDot: KEY_DOT, vkOEM2: KEY_SLASH,
 	vkOEM3: KEY_GRAVE, vkOEM4: KEY_LEFTBRACE, vkOEM5: KEY_BACKSLASH,
 	vkOEM6: KEY_RIGHTBRACE, vkOEM7: KEY_APOSTROPHE,
-	vkOEM102: KEY_102ND, // common on ISO keyboards (< > |)
+	vkOEM102: KEY_102ND, // ISO < > | key; also the ABNT2 \ | key (scancode 0x56)
 }
 
 var layoutVKOverrides = map[string]map[int32]uint16{
@@ -188,17 +194,29 @@ var layoutVKOverrides = map[string]map[int32]uint16{
 		key(vkOEM5, KEY_BACKSLASH), key(vkOEMDot, KEY_COMMA), key(vkOEM2, KEY_DOT),
 		key(vkOEMPlus, KEY_SLASH), key(vkOEMComma, KEY_M), key(vkOEM102, KEY_102ND),
 	),
+	"br": profile(
+		// ABNT2: the dedicated / ? key (left of the right Shift, Windows
+		// scancode 0x73) arrives as VK_ABNT_C1 from stock MWB on Windows
+		// Brazilian layouts and must land on KEY_RO — the br(abnt2) xkb
+		// <AB11> slash/question key; the base US map drops VK_ABNT_C1 as
+		// unknown.
+		//
+		// VK_OEM_102 deliberately has no override here: on Windows Brazilian
+		// layouts it is the \ | key (left of Z, scancode 0x56), and br types
+		// \ | from <LSGT>, so the base KEY_102ND mapping is already correct.
+		key(vkABNTC1, KEY_RO),
+	),
 	"es": profile(
 		key(vkOEM5, KEY_GRAVE), key(vkOEM4, KEY_MINUS), key(vkOEM6, KEY_EQUAL),
 		key(vkOEM1, KEY_LEFTBRACE), key(vkOEMPlus, KEY_RIGHTBRACE),
 		key(vkOEM3, KEY_SEMICOLON), key(vkOEM7, KEY_APOSTROPHE),
-		key(vkOEM2, KEY_BACKSLASH), key(vkOEM102, KEY_102ND),
+		key(vkOEM2, KEY_BACKSLASH), key(vkOEMMinus, KEY_SLASH), key(vkOEM102, KEY_102ND),
 	),
 	"it": profile(
 		key(vkOEM5, KEY_GRAVE), key(vkOEM4, KEY_MINUS), key(vkOEM6, KEY_EQUAL),
 		key(vkOEM1, KEY_LEFTBRACE), key(vkOEMPlus, KEY_RIGHTBRACE),
 		key(vkOEM3, KEY_SEMICOLON), key(vkOEM7, KEY_APOSTROPHE),
-		key(vkOEM2, KEY_BACKSLASH), key(vkOEM102, KEY_102ND),
+		key(vkOEM2, KEY_BACKSLASH), key(vkOEMMinus, KEY_SLASH), key(vkOEM102, KEY_102ND),
 	),
 	"gb": profile(
 		key(vkOEM8, KEY_GRAVE), key(vkOEM3, KEY_APOSTROPHE), key(vkOEM7, KEY_BACKSLASH),
@@ -208,26 +226,26 @@ var layoutVKOverrides = map[string]map[int32]uint16{
 		key(vkOEM5, KEY_GRAVE), key(vkOEM4, KEY_MINUS), key(vkOEM6, KEY_EQUAL),
 		key(vkOEMPlus, KEY_LEFTBRACE), key(vkOEM1, KEY_RIGHTBRACE),
 		key(vkOEM3, KEY_SEMICOLON), key(vkOEM7, KEY_APOSTROPHE),
-		key(vkOEM2, KEY_BACKSLASH), key(vkOEM102, KEY_102ND),
+		key(vkOEM2, KEY_BACKSLASH), key(vkOEMMinus, KEY_SLASH), key(vkOEM102, KEY_102ND),
 	),
 	"nordic": profile(
 		key(vkOEM5, KEY_GRAVE), key(vkOEMPlus, KEY_MINUS), key(vkOEM4, KEY_EQUAL),
 		key(vkOEM6, KEY_LEFTBRACE), key(vkOEM1, KEY_RIGHTBRACE),
 		key(vkOEM3, KEY_SEMICOLON), key(vkOEM7, KEY_APOSTROPHE),
-		key(vkOEM2, KEY_BACKSLASH), key(vkOEM102, KEY_102ND),
+		key(vkOEM2, KEY_BACKSLASH), key(vkOEMMinus, KEY_SLASH), key(vkOEM102, KEY_102ND),
 	),
 	"ch": profile(
 		key(vkY, KEY_Z), key(vkZ, KEY_Y),
 		key(vkOEM2, KEY_GRAVE), key(vkOEM4, KEY_MINUS), key(vkOEM6, KEY_EQUAL),
 		key(vkOEM1, KEY_LEFTBRACE), key(vkOEM3, KEY_RIGHTBRACE),
 		key(vkOEM7, KEY_SEMICOLON), key(vkOEM5, KEY_APOSTROPHE),
-		key(vkOEM8, KEY_BACKSLASH), key(vkOEM102, KEY_102ND),
+		key(vkOEM8, KEY_BACKSLASH), key(vkOEMMinus, KEY_SLASH), key(vkOEM102, KEY_102ND),
 	),
 	"nl": profile(
 		key(vkOEM7, KEY_GRAVE), key(vkOEM4, KEY_MINUS), key(vkOEM2, KEY_EQUAL),
 		key(vkOEM6, KEY_LEFTBRACE), key(vkOEM1, KEY_RIGHTBRACE),
 		key(vkOEMPlus, KEY_SEMICOLON), key(vkOEM3, KEY_APOSTROPHE),
-		key(vkOEM5, KEY_BACKSLASH), key(vkOEM102, KEY_102ND),
+		key(vkOEM5, KEY_BACKSLASH), key(vkOEMMinus, KEY_SLASH), key(vkOEM102, KEY_102ND),
 	),
 }
 
@@ -296,6 +314,14 @@ func usedKeyCodes() []uint16 {
 	seen := make(map[uint16]struct{}, len(vkMap))
 	for _, code := range vkMap {
 		seen[code] = struct{}{}
+	}
+	// Layout profiles can target codes the base US map never references
+	// (br sends VK_ABNT_C1 to KEY_RO); the virtual keyboard must declare
+	// them or the kernel discards the injected events.
+	for _, overrides := range layoutVKOverrides {
+		for _, code := range overrides {
+			seen[code] = struct{}{}
+		}
 	}
 	codes := make([]uint16, 0, len(seen))
 	for code := range seen {

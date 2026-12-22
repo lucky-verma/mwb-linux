@@ -276,7 +276,7 @@ keep the client on a trusted network segment.
 | `file_dir` | — | Deprecated and ignored. Windows files use hidden clipboard backing storage under `$XDG_CACHE_HOME/mwb/clipboard` and a native GNOME/generic file selection, then appear in a visible folder only on paste |
 | `max_file_size` | 104857600 | Per-transfer cap in bytes. The default matches MWB's own 100 MB limit; a stock Windows peer neither sends nor accepts more |
 | `legacy_crypto` | false | Use the stream encryption PowerToys used before 0.101 (fixed salt and IV, 50,000 PBKDF2 iterations). Only needed for a Windows peer pinned to an older PowerToys |
-| `keyboard_layout` | auto | Inbound Windows-to-Linux keyboard mapping. `auto` detects the local Linux layout when possible; supported profiles include `us`, `de`, `fr`, `be`, `es`, `it`, `gb`, `pt`, `no`/`dk`/`se`/`fi`, `ch`, and `nl` |
+| `keyboard_layout` | auto | Windows-to-Linux keyboard mapping (inbound and, in bidirectional mode, outbound). `auto` detects the local Linux layout when possible; supported profiles include `us`, `de`, `fr`, `be`, `es`, `it`, `gb`, `pt`, `br`/`abnt`/`abnt2`, `no`/`dk`/`se`/`fi`, `ch`, and `nl` |
 | `capture_backend` | auto | Bidirectional capture backend: `auto`, `x11`, or `portal`. `portal` requires a source build with the experimental `wayland_portal` tag |
 
 > **Config file security:** `config.toml` stores the security key in plaintext.
@@ -364,6 +364,13 @@ systemctl --user restart mwb
 - Verify the IP address in config.toml
 - Ensure PowerToys MWB is enabled on Windows
 
+### "magic mismatch" in the log
+
+Both sides must use the same security key and the same stream encryption.
+Copy the key from PowerToys again. If Windows runs PowerToys 0.100.2 or older,
+set `legacy_crypto = true` in `config.toml`; on PowerToys 0.101 or newer, remove
+it.
+
 ### Cursor bounces back immediately
 
 Set "Move mouse relatively" to OFF in PowerToys MWB settings.
@@ -373,7 +380,7 @@ Set "Move mouse relatively" to OFF in PowerToys MWB settings.
 Upgrade to a build with directional `MachineSwitched`/`NextMachine` filtering.
 The Linux client should only accept return requests from the edge configured by
 `-edge`; touching the other laptop's far edge should stop there, not bring
-control back to Ubuntu.
+control back to Linux.
 
 ## Project Structure
 

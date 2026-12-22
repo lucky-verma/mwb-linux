@@ -75,35 +75,36 @@ type ScreenInfo struct {
 
 // Capturer monitors input and forwards events to the remote MWB host.
 type Capturer struct {
-	conn          *network.Conn
-	screen        ScreenInfo
-	active        bool   // true = cursor is on this machine
-	edgeSide      string // "left" or "right"
-	mu            sync.Mutex
-	grabMu        sync.Mutex                 // serializes isolation changes; never held with mu
-	setGrabFn     func(*os.File, bool) error // test seam; nil uses the real ioctl
-	findDevicesFn func() ([]string, error)   // test seam; nil scans /dev/input
-	pointer       pointerPositioner          // one persistent X11 connection for edge polling
-	native        nativeCapture              // non-nil for compositor-mediated Wayland capture
-	backendName   string                     // auto, x11, or portal
-	stopCh        chan struct{}
-	wg            sync.WaitGroup            // tracks all goroutines for clean Stop()
-	devices       map[string]*trackedDevice // open /dev/input/event* fds, keyed by path
-	stopped       bool                      // set by Stop(); blocks new goroutines racing wg.Wait
-	lastSwitch    time.Time                 // debounce outgoing switches
-	switchSent    time.Time                 // when we last sent switch packets
-	lastActivated time.Time                 // when cursor last arrived on this machine
-	lastMotion    time.Time                 // when our own pointer last moved the remote cursor
-	remoteX       int32                     // virtual cursor position on remote (pixels)
-	remoteY       int32                     // virtual cursor position on remote (pixels)
-	remoteW       int32                     // detected remote screen width
-	remoteH       int32                     // detected remote screen height
-	accelMult     float64                   // scaling applied to raw evdev deltas (config: accel_multiplier)
-	edgeY         int32                     // Y position where cursor left local screen
-	canSwitch     bool                      // true once cursor has been away from edge since activation
-	canReturn     bool                      // true once cursor has moved away from the remote return edge
-	hotkeyCtrl    bool                      // tracks Ctrl key state for hotkey detection
-	hotkeyAlt     bool                      // tracks Alt key state for hotkey detection
+	conn           *network.Conn
+	screen         ScreenInfo
+	active         bool   // true = cursor is on this machine
+	edgeSide       string // "left" or "right"
+	mu             sync.Mutex
+	grabMu         sync.Mutex                 // serializes isolation changes; never held with mu
+	setGrabFn      func(*os.File, bool) error // test seam; nil uses the real ioctl
+	findDevicesFn  func() ([]string, error)   // test seam; nil scans /dev/input
+	pointer        pointerPositioner          // one persistent X11 connection for edge polling
+	native         nativeCapture              // non-nil for compositor-mediated Wayland capture
+	backendName    string                     // auto, x11, or portal
+	stopCh         chan struct{}
+	wg             sync.WaitGroup            // tracks all goroutines for clean Stop()
+	devices        map[string]*trackedDevice // open /dev/input/event* fds, keyed by path
+	stopped        bool                      // set by Stop(); blocks new goroutines racing wg.Wait
+	lastSwitch     time.Time                 // debounce outgoing switches
+	switchSent     time.Time                 // when we last sent switch packets
+	lastActivated  time.Time                 // when cursor last arrived on this machine
+	lastMotion     time.Time                 // when our own pointer last moved the remote cursor
+	remoteX        int32                     // virtual cursor position on remote (pixels)
+	remoteY        int32                     // virtual cursor position on remote (pixels)
+	remoteW        int32                     // detected remote screen width
+	remoteH        int32                     // detected remote screen height
+	keyboardLayout string                    // canonical layout for the outbound evdev -> VK mapping (host role)
+	accelMult      float64                   // scaling applied to raw evdev deltas (config: accel_multiplier)
+	edgeY          int32                     // Y position where cursor left local screen
+	canSwitch      bool                      // true once cursor has been away from edge since activation
+	canReturn      bool                      // true once cursor has moved away from the remote return edge
+	hotkeyCtrl     bool                      // tracks Ctrl key state for hotkey detection
+	hotkeyAlt      bool                      // tracks Alt key state for hotkey detection
 	// OnActivated runs whenever this capturer transitions from remote control
 	// back to local ownership, including its own virtual-edge return path.
 	OnActivated func()
@@ -143,6 +144,16 @@ func (c *Capturer) SetCaptureBackend(name string) {
 		name = "auto"
 	}
 	c.backendName = name
+}
+
+// SetKeyboardLayout selects the layout profile used to translate captured
+// evdev keycodes into Windows VK codes for the remote machine. The caller
+// passes the resolved canonical layout (see input.ResolveKeyboardLayout);
+// empty falls back to the base US mapping.
+func (c *Capturer) SetKeyboardLayout(layout string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.keyboardLayout = layout
 }
 
 // SetActive sets whether this machine currently owns the cursor.
@@ -1050,7 +1061,7 @@ func (c *Capturer) handleRelWithMultiplier(ev inputEvent, multiplier float64) {
 
 	if switchBack {
 		remY := c.remoteY
-		slog.Info("remote edge hit — switching back to Ubuntu", "remoteX", c.remoteX, "remoteY", remY)
+		slog.Info("remote edge hit — switching back to local", "remoteX", c.remoteX, "remoteY", remY)
 		c.active = true
 		onActivated := c.OnActivated
 		c.switchSent = time.Time{}
@@ -1091,7 +1102,7 @@ func (c *Capturer) handleKey(ev inputEvent) {
 	c.mu.Unlock()
 	if forceReturn {
 		if !c.IsActive() {
-			slog.Info("hotkey Ctrl+Alt+Right: returning to Ubuntu")
+			slog.Info("hotkey Ctrl+Alt+Right: returning to local")
 			c.SetActive(true)
 			return
 		}
@@ -1123,7 +1134,7 @@ func (c *Capturer) handleKey(ev inputEvent) {
 		return
 	}
 
-	vk, ok := input.KeyCodeToVK(ev.Code)
+	vk, ok := input.KeyCodeToVKForLayout(ev.Code, c.keyboardLayout)
 	if !ok {
 		return
 	}

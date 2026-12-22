@@ -228,6 +228,15 @@ func main() {
 				slog.Info("connected (inbound)", "remote", conn.RemoteName)
 			}
 			close(connectStop)
+			// PowerToys can complete a second connection while this one is
+			// active and sends every packet on both. Drain it for this
+			// session and close it after; never start a session on it.
+			dupStop := make(chan struct{})
+			dupDone := make(chan struct{})
+			go func() {
+				network.DrainDuplicates(incomingCh, dupStop)
+				close(dupDone)
+			}()
 			activeMachineID.Store(conn.MachineID)
 			handler.OnBecameActive = nil
 			handler.OnActivated = nil
@@ -274,6 +283,7 @@ func main() {
 
 				cap = capture.New(conn, screen, *edgeSide)
 				cap.SetCaptureBackend(cfg.CaptureBackend)
+				cap.SetKeyboardLayout(keyboardLayout)
 				if clipMgr != nil {
 					// Capturer can return the cursor locally when its virtual remote
 					// position reaches the shared edge; no network activation packet
@@ -318,8 +328,10 @@ func main() {
 			}
 			activeMachineID.CompareAndSwap(conn.MachineID, 0)
 
+			close(dupStop)
+			<-dupDone
 			_ = conn.Close()
-			slog.Info("disconnected, will reconnect in 100ms")
+			slog.Info("disconnected, reconnecting")
 		}
 	}()
 

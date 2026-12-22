@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - An experimental source build for native Wayland bidirectional input using
   the XDG InputCapture portal and libei. It is isolated behind the
   `wayland_portal` build tag while KDE, GNOME, and Hyprland testing is pending.
+- `br` keyboard layout for Brazilian ABNT2 keyboards.
 
 ### Changed
 - Clipboard access now has separate Wayland and X11 backends. X11 keeps its
@@ -22,6 +23,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Normal builds keep the existing X11 capture path. Portal-enabled builds use
   capability detection in `auto` mode and never mix libei events with raw evdev
   capture.
+- `keyboard_layout` now also applies to keys sent from Linux to Windows in
+  bidirectional mode. They were always sent with the US mapping.
 
 ### Fixed
 - Send clipboard images larger than 1 MB over the clipboard channel, process
@@ -30,6 +33,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   Linux cursor was left on the Windows screen. It was rejected by the tracked
   position, leaving no visible cursor on Linux. Ignored `MachineSwitched`
   packets are now logged at info level.
+- Map the `-` key on the Spanish, Italian, Portuguese, Nordic, Swiss, and Dutch
+  layouts. It landed on the wrong key.
+
+## [0.6.4] - 2026-11-24
+
+### Fixed
+- Release keys and mouse buttons still held when Windows moves the cursor
+  away or the connection drops, so a lost key-up (for example Win+L locking
+  Windows) no longer leaves Super or another key stuck on Linux.
+- Keep one machine ID and packet ID sequence across reconnects. PowerToys
+  drops packets whose IDs it saw recently on any socket, so after a quick
+  reconnect it could discard the registration heartbeat and refuse to move the
+  cursor to Linux until mwb restarted.
+- A "magic mismatch" now logs a hint naming the security key and
+  `legacy_crypto`, the two settings that cause it.
+- Log "local" instead of "Ubuntu" when control returns to Linux.
+
+### Changed
+- PBKDF2 comes from the Go standard library; `golang.org/x/crypto` is no
+  longer a dependency.
 
 ## [0.6.3] - 2026-09-15
 
@@ -438,7 +461,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `scripts/install.sh` one-command installer.
 - GitHub Actions CI/CD: automated test, lint, and `.deb` release pipeline.
 
-[Unreleased]: https://github.com/lucky-verma/mwb-linux/compare/v0.6.3...HEAD
+[Unreleased]: https://github.com/lucky-verma/mwb-linux/compare/v0.6.4...HEAD
+[0.6.4]: https://github.com/lucky-verma/mwb-linux/compare/v0.6.3...v0.6.4
 [0.6.3]: https://github.com/lucky-verma/mwb-linux/compare/v0.6.2...v0.6.3
 [0.6.2]: https://github.com/lucky-verma/mwb-linux/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/lucky-verma/mwb-linux/compare/v0.6.0...v0.6.1
