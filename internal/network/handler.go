@@ -246,6 +246,7 @@ func clamp65535(v int32) int32 {
 
 func (h *Handler) handleKeyboard(pkt *protocol.Packet) {
 	kd := pkt.Keyboard
+	slog.Debug("keyboard packet", "vk", kd.WVk, "flags", kd.DwFlags, "layout", h.KeyboardLayout)
 	keyCode, ok := h.keyCodeForPacket(kd)
 	if !ok {
 		slog.Debug("unknown VK code", "vk", kd.WVk, "keyboardLayout", h.KeyboardLayout)

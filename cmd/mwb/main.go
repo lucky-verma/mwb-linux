@@ -282,6 +282,7 @@ func main() {
 				slog.Info("screen detected", "width", screen.Width, "height", screen.Height)
 
 				cap = capture.New(conn, screen, *edgeSide)
+				cap.SetKeyboardLayout(keyboardLayout)
 				if clipMgr != nil {
 					// Capturer can return the cursor locally when its virtual remote
 					// position reaches the shared edge; no network activation packet
