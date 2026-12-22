@@ -6,6 +6,7 @@ package capture
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -52,6 +53,10 @@ const (
 	rearmDistance       = 20
 	remoteReturnMargin  = 32
 
+	// Once our own pointer has been still this long, an arrival must come from
+	// the remote machine's own mouse, not from us pushing into its far edge.
+	remoteMotionIdle = 500 * time.Millisecond
+
 	// Neither machine follows the mouse while devices are being switched, so
 	// anything longer than this is felt as a stall at the screen edge.
 	slowIsolation = 100 * time.Millisecond
@@ -84,6 +89,8 @@ type Capturer struct {
 	setGrabFn      func(*os.File, bool) error // test seam; nil uses the real ioctl
 	findDevicesFn  func() ([]string, error)   // test seam; nil scans /dev/input
 	pointer        pointerPositioner          // one persistent X11 connection for edge polling
+	native         nativeCapture              // non-nil for compositor-mediated Wayland capture
+	backendName    string                     // auto, x11, or portal
 	stopCh         chan struct{}
 	wg             sync.WaitGroup            // tracks all goroutines for clean Stop()
 	devices        map[string]*trackedDevice // open /dev/input/event* fds, keyed by path
@@ -91,12 +98,13 @@ type Capturer struct {
 	lastSwitch     time.Time                 // debounce outgoing switches
 	switchSent     time.Time                 // when we last sent switch packets
 	lastActivated  time.Time                 // when cursor last arrived on this machine
+	lastMotion     time.Time                 // when our own pointer last moved the remote cursor
 	remoteX        int32                     // virtual cursor position on remote (pixels)
 	remoteY        int32                     // virtual cursor position on remote (pixels)
 	remoteW        int32                     // detected remote screen width
 	remoteH        int32                     // detected remote screen height
-	accelMult      float64                   // scaling applied to raw evdev deltas (config: accel_multiplier)
 	keyboardLayout string                    // canonical layout for the outbound evdev -> VK mapping (host role)
+	accelMult      float64                   // scaling applied to raw evdev deltas (config: accel_multiplier)
 	edgeY          int32                     // Y position where cursor left local screen
 	canSwitch      bool                      // true once cursor has been away from edge since activation
 	canReturn      bool                      // true once cursor has moved away from the remote return edge
@@ -129,7 +137,19 @@ func New(conn *network.Conn, screen ScreenInfo, edgeSide string) *Capturer {
 		accelMult: defaultAccelMultiplier,
 		// canSwitch stays false until the pointer has been away from the edge: on
 		// a reconnect it can still rest where it left for the remote.
+		backendName: "auto",
 	}
+}
+
+// SetCaptureBackend selects automatic, X11, or portal capture. Configuration
+// validation rejects other values before a Capturer is created.
+func (c *Capturer) SetCaptureBackend(name string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if name == "" {
+		name = "auto"
+	}
+	c.backendName = name
 }
 
 // SetKeyboardLayout selects the layout profile used to translate captured
@@ -200,11 +220,8 @@ func (c *Capturer) SafeEntryPosition() (x, y int32) {
 
 // recenter runs before releasing grabbed input on every local return path.
 func (c *Capturer) recenter() {
-	if c.pointer == nil {
-		return
-	}
 	x, y := c.SafeEntryPosition()
-	if err := c.pointer.MoveTo(x, y); err != nil {
+	if err := c.Reenter(x, y); err != nil {
 		slog.Warn("could not recenter cursor before releasing input", "err", err)
 	}
 }
@@ -249,6 +266,11 @@ func (c *Capturer) AcceptsReclaim(requestX int32) bool {
 // compatible with the edge this Linux screen shares with the remote. Windows can
 // emit MachineSwitched from the remote machine's far edge if its matrix wraps or
 // is rotated; that must not bring local control back.
+//
+// The tracked position only describes our own pointer. If that pointer is idle,
+// the remote machine's own mouse made the crossing, so the position is
+// irrelevant: PowerToys sends MachineSwitched once, and rejecting it would leave
+// this cursor captured and invisible until the local mouse is moved back.
 func (c *Capturer) AcceptsActivation() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -260,6 +282,10 @@ func (c *Capturer) AcceptsActivation() bool {
 	remoteW := c.remoteW
 	if remoteW <= 0 {
 		remoteW = defaultRemoteWidth
+	}
+
+	if !c.lastMotion.IsZero() && time.Since(c.lastMotion) >= remoteMotionIdle {
+		return true
 	}
 
 	// A smaller landing must not fall inside the accepted return margin.
@@ -306,6 +332,23 @@ func (c *Capturer) SetAccelMultiplier(m float64) {
 	slog.Info("cursor acceleration multiplier set", "accel_multiplier", m)
 }
 
+// Reenter places the local pointer safely inside the shared edge. The portal
+// backend releases compositor capture at this position; X11 uses its existing
+// connection to move the pointer.
+func (c *Capturer) Reenter(x, y int32) error {
+	c.mu.Lock()
+	native := c.native
+	pointer := c.pointer
+	c.mu.Unlock()
+	if native != nil {
+		return native.Reenter(x, y)
+	}
+	if pointer != nil {
+		return pointer.MoveTo(x, y)
+	}
+	return fmt.Errorf("cursor backend unavailable")
+}
+
 // Stop signals the capturer to stop and waits for all goroutines to exit.
 //
 // Closing the device descriptors is what restores local input: the kernel drops
@@ -315,6 +358,11 @@ func (c *Capturer) SetAccelMultiplier(m float64) {
 // the machine with no mouse and no keyboard.
 func (c *Capturer) Stop() {
 	close(c.stopCh)
+	if c.native != nil {
+		if err := c.native.Close(); err != nil {
+			slog.Warn("close native capture backend", "backend", c.native.Name(), "err", err)
+		}
+	}
 	// Close all device fds to unblock any goroutines stuck in f.Read().
 	// Without this, monitorDevice goroutines block indefinitely and accumulate
 	// across reconnect cycles (35 devices × N reconnects = goroutine storm).
@@ -334,6 +382,40 @@ func (c *Capturer) Stop() {
 // Run starts edge detection polling and evdev monitoring.
 // Validates all preconditions before starting any goroutines.
 func (c *Capturer) Run() error {
+	c.mu.Lock()
+	backendName := c.backendName
+	c.mu.Unlock()
+	usePortal := backendName == "portal" || (backendName == "auto" && portalBackendAvailable() && waylandSessionActive())
+	if usePortal {
+		native, err := portalCaptureFactory(c)
+		if err == nil {
+			c.mu.Lock()
+			c.native = native
+			c.screen = native.Screen()
+			c.mu.Unlock()
+			if err := native.Start(); err != nil {
+				c.mu.Lock()
+				c.native = nil
+				c.mu.Unlock()
+				_ = native.Close()
+				return fmt.Errorf("start portal capture: %w", err)
+			}
+			slog.Info("capture backend selected", "backend", native.Name(), "width", native.Screen().Width, "height", native.Screen().Height)
+			return nil
+		}
+		// Preserve the existing X11 path only when the portal is absent. A denied
+		// or broken portal setup is surfaced instead of silently bypassed.
+		if backendName == "auto" && errors.Is(err, errPortalCaptureUnavailable) {
+			slog.Warn("native Wayland capture is unavailable; keeping the X11 capture path", "err", err)
+			return c.runX11()
+		}
+		return fmt.Errorf("start portal capture: %w", err)
+	}
+
+	return c.runX11()
+}
+
+func (c *Capturer) runX11() error {
 	discover := c.findDevicesFn
 	if discover == nil {
 		discover = findInputDevices
@@ -367,6 +449,7 @@ func (c *Capturer) Run() error {
 	}
 	c.mu.Unlock()
 	slog.Info("classified input devices", "tracked", len(devices), "keyboards_and_pointers", targets)
+	slog.Info("capture backend selected", "backend", "x11")
 	return nil
 }
 
@@ -530,52 +613,76 @@ func (c *Capturer) pollCursorEdge() {
 			}
 
 			if c.reachedEdge(x) {
-				now := time.Now()
-				if now.Sub(c.lastSwitch) < 100*time.Millisecond {
-					continue
-				}
-				c.lastSwitch = now
-
-				slog.Info("screen edge hit, switching to remote", "edge", c.edgeSide, "x", x, "y", y)
-
-				// Map local Y to remote entry point (proportional)
-				entryFraction := c.entryFraction(y)
-				entryY := int32(entryFraction * 65535)
-
-				c.mu.Lock()
-				c.active = false
-				c.switchSent = time.Now()
-				c.edgeY = y
-				// Use the same pixel position for the initial burst and motion.
-				pixelX, entryX := c.remoteEntryLocked()
-				c.remoteX = pixelX
-				c.remoteY = int32(entryFraction * float64(c.remoteH))
-				c.canReturn = false // must move away from return edge first
-				c.mu.Unlock()
-
-				// Suppress local input (synchronous — one ioctl per device)
-				c.applyIsolation()
-
-				// Send mouse burst to the entry position on remote
-				// Multiple packets help Windows MWB register the switch reliably
-				conn := c.conn
-				go func() {
-					for i := 0; i < 5; i++ {
-						mouse := &protocol.Packet{
-							Type: protocol.Mouse,
-							Src:  conn.MachineID,
-							Des:  conn.RemoteID,
-						}
-						mouse.Mouse.X = entryX
-						mouse.Mouse.Y = entryY
-						mouse.Mouse.DwFlags = protocol.WM_MOUSEMOVE
-						_ = conn.SendPacket(mouse)
-						time.Sleep(5 * time.Millisecond)
-					}
-				}()
+				c.switchToRemote(y)
 			}
 		}
 	}
+}
+
+// switchToRemote performs the state transition shared by X11 polling and the
+// Wayland portal barrier callback. It returns false when a duplicate or stale
+// edge notification was ignored.
+func (c *Capturer) switchToRemote(y int32) bool {
+	now := time.Now()
+	c.mu.Lock()
+	if !c.active || now.Sub(c.lastSwitch) < 100*time.Millisecond {
+		c.mu.Unlock()
+		return false
+	}
+	screen := c.screen
+	remoteW := c.remoteW
+	remoteH := c.remoteH
+	edgeSide := c.edgeSide
+	if screen.Height <= 0 || remoteW <= 0 || remoteH <= 0 {
+		c.mu.Unlock()
+		return false
+	}
+	c.lastSwitch = now
+	c.lastMotion = now
+
+	entryFraction := c.entryFraction(y)
+	entryY := int32(entryFraction * 65535)
+	pixelX, entryX := c.remoteEntryLocked()
+
+	c.active = false
+	c.switchSent = now
+	c.edgeY = y
+	c.remoteX = pixelX
+	c.remoteY = int32(entryFraction * float64(remoteH))
+	c.canReturn = false
+	c.mu.Unlock()
+
+	slog.Info("screen edge hit, switching to remote", "edge", edgeSide, "y", y)
+	c.applyIsolation()
+
+	conn := c.conn
+	if conn != nil {
+		c.mu.Lock()
+		startSender := !c.stopped
+		if startSender {
+			c.wg.Add(1)
+		}
+		c.mu.Unlock()
+		if startSender {
+			go func() {
+				defer c.wg.Done()
+				for i := 0; i < 5; i++ {
+					select {
+					case <-c.stopCh:
+						return
+					default:
+					}
+					mouse := &protocol.Packet{Type: protocol.Mouse, Src: conn.MachineID, Des: conn.RemoteID}
+					mouse.Mouse.X = entryX
+					mouse.Mouse.Y = entryY
+					mouse.Mouse.DwFlags = protocol.WM_MOUSEMOVE
+					_ = conn.SendPacket(mouse)
+					time.Sleep(5 * time.Millisecond)
+				}
+			}()
+		}
+	}
+	return true
 }
 
 var (
@@ -846,14 +953,7 @@ func parseEvent(buf []byte) inputEvent {
 }
 
 func (c *Capturer) handleEvent(ev inputEvent) {
-	if c.IsActive() {
-		return
-	}
-	// Suppress during switch grace period
-	c.mu.Lock()
-	grace := !c.switchSent.IsZero() && time.Since(c.switchSent) < 100*time.Millisecond
-	c.mu.Unlock()
-	if grace {
+	if !c.canForwardCapturedInput() {
 		return
 	}
 
@@ -868,6 +968,16 @@ func (c *Capturer) handleEvent(ev inputEvent) {
 	case evKey:
 		c.handleKey(ev)
 	}
+}
+
+func (c *Capturer) canForwardCapturedInput() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.active {
+		return false
+	}
+	grace := !c.switchSent.IsZero() && time.Since(c.switchSent) < 100*time.Millisecond
+	return !grace
 }
 
 // applyAcceleration scales raw evdev deltas by mult. The Windows side does no
@@ -887,11 +997,24 @@ func applyAcceleration(delta int32, mult float64) int32 {
 
 func (c *Capturer) handleRel(ev inputEvent) {
 	c.mu.Lock()
+	multiplier := c.accelMult
+	c.mu.Unlock()
+	c.handleRelWithMultiplier(ev, multiplier)
+}
+
+func (c *Capturer) handleRelWithMultiplier(ev inputEvent, multiplier float64) {
+	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.active {
+		return
+	}
+	if ev.Code == relX || ev.Code == relY {
+		c.lastMotion = time.Now()
+	}
 
 	switch ev.Code {
 	case relX:
-		c.remoteX += applyAcceleration(ev.Value, c.accelMult)
+		c.remoteX += applyAcceleration(ev.Value, multiplier)
 		if c.remoteX < 0 {
 			c.remoteX = 0
 		}
@@ -899,7 +1022,7 @@ func (c *Capturer) handleRel(ev inputEvent) {
 			c.remoteX = c.remoteW
 		}
 	case relY:
-		c.remoteY += applyAcceleration(ev.Value, c.accelMult)
+		c.remoteY += applyAcceleration(ev.Value, multiplier)
 		if c.remoteY < 0 {
 			c.remoteY = 0
 		}
@@ -979,16 +1102,17 @@ func (c *Capturer) handleRel(ev inputEvent) {
 }
 
 func (c *Capturer) handleKey(ev inputEvent) {
-	// Track Ctrl+Alt for hotkey — guarded by c.mu via handleEvent → monitorDevice path.
-	// Left/right Ctrl (29, 97) and Left/right Alt (56, 100).
+	// Track Ctrl+Alt across all keyboard device readers.
+	c.mu.Lock()
 	if ev.Code == 29 || ev.Code == 97 {
 		c.hotkeyCtrl = ev.Value == 1
 	}
 	if ev.Code == 56 || ev.Code == 100 {
 		c.hotkeyAlt = ev.Value == 1
 	}
-	// Ctrl+Alt+Right = force return to the local machine
-	if ev.Code == 106 && ev.Value == 1 && c.hotkeyCtrl && c.hotkeyAlt {
+	forceReturn := ev.Code == 106 && ev.Value == 1 && c.hotkeyCtrl && c.hotkeyAlt
+	c.mu.Unlock()
+	if forceReturn {
 		if !c.IsActive() {
 			slog.Info("hotkey Ctrl+Alt+Right: returning to local")
 			c.SetActive(true)
@@ -997,45 +1121,22 @@ func (c *Capturer) handleKey(ev inputEvent) {
 	}
 
 	// Mouse buttons
-	if ev.Code >= 0x110 && ev.Code <= 0x112 {
-		if !c.IsActive() {
-			var flags int32
-			switch ev.Code {
-			case input.BTN_LEFT:
-				switch ev.Value {
-				case 1:
-					flags = protocol.WM_LBUTTONDOWN
-				case 0:
-					flags = protocol.WM_LBUTTONUP
-				default:
-					return
-				}
-			case input.BTN_RIGHT:
-				switch ev.Value {
-				case 1:
-					flags = protocol.WM_RBUTTONDOWN
-				case 0:
-					flags = protocol.WM_RBUTTONUP
-				default:
-					return
-				}
-			case input.BTN_MIDDLE:
-				switch ev.Value {
-				case 1:
-					flags = protocol.WM_MBUTTONDOWN
-				case 0:
-					flags = protocol.WM_MBUTTONUP
-				default:
-					return
-				}
+	if ev.Code >= input.BTN_LEFT && ev.Code <= input.BTN_EXTRA {
+		c.mu.Lock()
+		if !c.active && c.remoteW > 0 && c.remoteH > 0 {
+			flags, buttonID, ok := mouseButtonMessage(ev.Code, ev.Value)
+			if !ok {
+				c.mu.Unlock()
+				return
 			}
 			// Use current virtual cursor position so clicks register at the
 			// correct location on Windows, not always at top-left (0,0).
-			c.mu.Lock()
 			absX := int32(float64(c.remoteX) / float64(c.remoteW) * 65535)
 			absY := int32(float64(c.remoteY) / float64(c.remoteH) * 65535)
 			c.mu.Unlock()
-			c.sendMouse(absX, absY, 0, flags)
+			c.sendMouse(absX, absY, buttonID, flags)
+		} else {
+			c.mu.Unlock()
 		}
 		return
 	}
@@ -1069,6 +1170,41 @@ func (c *Capturer) handleKey(ev inputEvent) {
 
 	if err := c.conn.SendPacket(pkt); err != nil {
 		slog.Debug("send keyboard failed", "err", err)
+	}
+}
+
+func mouseButtonMessage(code uint16, value int32) (flags, buttonID int32, ok bool) {
+	pressed := value == 1
+	if !pressed && value != 0 {
+		return 0, 0, false
+	}
+	switch code {
+	case input.BTN_LEFT:
+		if pressed {
+			return protocol.WM_LBUTTONDOWN, 0, true
+		}
+		return protocol.WM_LBUTTONUP, 0, true
+	case input.BTN_RIGHT:
+		if pressed {
+			return protocol.WM_RBUTTONDOWN, 0, true
+		}
+		return protocol.WM_RBUTTONUP, 0, true
+	case input.BTN_MIDDLE:
+		if pressed {
+			return protocol.WM_MBUTTONDOWN, 0, true
+		}
+		return protocol.WM_MBUTTONUP, 0, true
+	case input.BTN_SIDE, input.BTN_EXTRA:
+		buttonID = 1
+		if code == input.BTN_EXTRA {
+			buttonID = 2
+		}
+		if pressed {
+			return protocol.WM_XBUTTONDOWN, buttonID, true
+		}
+		return protocol.WM_XBUTTONUP, buttonID, true
+	default:
+		return 0, 0, false
 	}
 }
 

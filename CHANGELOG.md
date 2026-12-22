@@ -7,13 +7,32 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- Native Wayland clipboard access through `wl-copy` and `wl-paste`, selected
+  automatically when a Wayland session is active. Text, PNG images, and
+  single-file selections keep the existing MWB network behavior.
+- An experimental source build for native Wayland bidirectional input using
+  the XDG InputCapture portal and libei. It is isolated behind the
+  `wayland_portal` build tag while KDE, GNOME, and Hyprland testing is pending.
 - `br` keyboard layout for Brazilian ABNT2 keyboards.
 
 ### Changed
+- Clipboard access now has separate Wayland and X11 backends. X11 keeps its
+  existing `xclip` and `xsel` path, and remains the fallback if native Wayland
+  commands fail.
+- The installer and Linux packages include `wl-clipboard`.
+- Normal builds keep the existing X11 capture path. Portal-enabled builds use
+  capability detection in `auto` mode and never mix libei events with raw evdev
+  capture.
 - `keyboard_layout` now also applies to keys sent from Linux to Windows in
   bidirectional mode. They were always sent with the US mapping.
 
 ### Fixed
+- Send clipboard images larger than 1 MB over the clipboard channel, process
+  incoming images as raw bytes, and detect distinct screenshots of equal size.
+- Accept the cursor when the Windows machine's own mouse crosses back while the
+  Linux cursor was left on the Windows screen. It was rejected by the tracked
+  position, leaving no visible cursor on Linux. Ignored `MachineSwitched`
+  packets are now logged at info level.
 - Map the `-` key on the Spanish, Italian, Portuguese, Nordic, Swiss, and Dutch
   layouts. It landed on the wrong key.
 - Request a large Windows clipboard right away when its announcement arrives
