@@ -604,7 +604,7 @@ func TestReturnKeepsHeightAndRecentersBeforeRelease(t *testing.T) {
 	c.pointer = pointer
 	c.setGrabFn = func(_ *os.File, grab bool) error {
 		if !grab && !pointer.moved {
-			t.Fatal("released input before moving inside")
+			t.Error("released input before moving inside")
 		}
 		return nil
 	}

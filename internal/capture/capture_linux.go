@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -55,6 +56,10 @@ const (
 	// Once our own pointer has been still this long, an arrival must come from
 	// the remote machine's own mouse, not from us pushing into its far edge.
 	remoteMotionIdle = 500 * time.Millisecond
+
+	// Neither machine follows the mouse while devices are being switched, so
+	// anything longer than this is felt as a stall at the screen edge.
+	slowIsolation = 100 * time.Millisecond
 )
 
 type inputEvent struct {
@@ -65,7 +70,7 @@ type inputEvent struct {
 	Value int32
 }
 
-// ScreenInfo holds screen dimensions.
+// ScreenInfo is the position and size of a screen on the X11 desktop.
 type ScreenInfo struct {
 	X      int32
 	Y      int32
@@ -122,15 +127,16 @@ type trackedDevice struct {
 // descriptors, and the kernel dropped them when those descriptors closed.
 func New(conn *network.Conn, screen ScreenInfo, edgeSide string) *Capturer {
 	return &Capturer{
-		conn:        conn,
-		screen:      screen,
-		active:      true,
-		edgeSide:    edgeSide,
-		stopCh:      make(chan struct{}),
-		remoteW:     defaultRemoteWidth,
-		remoteH:     defaultRemoteHeight,
-		accelMult:   defaultAccelMultiplier,
-		canSwitch:   true, // allow first switch immediately
+		conn:      conn,
+		screen:    screen,
+		active:    true,
+		edgeSide:  edgeSide,
+		stopCh:    make(chan struct{}),
+		remoteW:   defaultRemoteWidth,
+		remoteH:   defaultRemoteHeight,
+		accelMult: defaultAccelMultiplier,
+		// canSwitch stays false until the pointer has been away from the edge: on
+		// a reconnect it can still rest where it left for the remote.
 		backendName: "auto",
 	}
 }
@@ -209,8 +215,7 @@ func (c *Capturer) SafeEntryPosition() (x, y int32) {
 	default:
 		x = c.screen.X + c.screen.Width/2
 	}
-	y += c.screen.Y
-	return x, y
+	return x, c.screen.Y + y
 }
 
 // recenter runs before releasing grabbed input on every local return path.
@@ -547,6 +552,36 @@ func (c *Capturer) refreshDevices() {
 	}
 }
 
+// edgeDistance is how far x is from the side shared with the remote, in pixels.
+func (c *Capturer) edgeDistance(x int32) int32 {
+	switch c.edgeSide {
+	case "left":
+		return x - c.screen.X
+	case "right":
+		return c.screen.X + c.screen.Width - 1 - x
+	default:
+		return math.MaxInt32 // no such edge, so it is never reached
+	}
+}
+
+// reachedEdge reports whether the pointer moved to the shared edge. It has to
+// have been away from it first, which prevents loops after a return.
+func (c *Capturer) reachedEdge(x int32) bool {
+	distance := c.edgeDistance(x)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if distance > rearmDistance {
+		c.canSwitch = true
+	}
+	return c.canSwitch && distance <= 1
+}
+
+// entryFraction converts a local height into a share of the remote's height.
+func (c *Capturer) entryFraction(y int32) float64 {
+	y = max(0, min(c.screen.Height-1, y-c.screen.Y))
+	return float64(y) / float64(c.screen.Height)
+}
+
 // pollCursorEdge checks the actual cursor position and triggers switches.
 func (c *Capturer) pollCursorEdge() {
 	slog.Info("edge polling started", "edge", c.edgeSide, "screenWidth", c.screen.Width)
@@ -577,38 +612,7 @@ func (c *Capturer) pollCursorEdge() {
 				errCount = 0
 			}
 
-			// Track whether cursor has been away from the edge since activation
-			// This prevents loops: cursor must move inward first, then back to edge
-			c.mu.Lock()
-			edgeZone := int32(rearmDistance) // pixels from edge — must move this far inward to re-arm
-			switch c.edgeSide {
-			case "left":
-				if x > edgeZone {
-					c.canSwitch = true
-				}
-			case "right":
-				if x < c.screen.Width-edgeZone {
-					c.canSwitch = true
-				}
-			}
-			canSwitch := c.canSwitch
-			c.mu.Unlock()
-
-			switched := false
-			if canSwitch {
-				switch c.edgeSide {
-				case "left":
-					if x <= 1 {
-						switched = true
-					}
-				case "right":
-					if x >= c.screen.Width-1 {
-						switched = true
-					}
-				}
-			}
-
-			if switched {
+			if c.reachedEdge(x) {
 				c.switchToRemote(y)
 			}
 		}
@@ -636,21 +640,15 @@ func (c *Capturer) switchToRemote(y int32) bool {
 	c.lastSwitch = now
 	c.lastMotion = now
 
-	normalizedY := y - screen.Y
-	if normalizedY < 0 {
-		normalizedY = 0
-	}
-	if normalizedY >= screen.Height {
-		normalizedY = screen.Height - 1
-	}
-	entryY := int32(float64(normalizedY) / float64(screen.Height) * 65535)
+	entryFraction := c.entryFraction(y)
+	entryY := int32(entryFraction * 65535)
 	pixelX, entryX := c.remoteEntryLocked()
 
 	c.active = false
 	c.switchSent = now
 	c.edgeY = y
 	c.remoteX = pixelX
-	c.remoteY = int32(float64(normalizedY) / float64(screen.Height) * float64(remoteH))
+	c.remoteY = int32(entryFraction * float64(remoteH))
 	c.canReturn = false
 	c.mu.Unlock()
 
@@ -836,7 +834,9 @@ func (c *Capturer) applyIsolation() {
 		c.refreshDevices()
 	}
 
+	start := time.Now()
 	changed, total := c.setIsolation(suppress)
+	took := time.Since(start)
 	if changed == 0 {
 		return // already in the desired state
 	}
@@ -844,7 +844,10 @@ func (c *Capturer) applyIsolation() {
 	if suppress {
 		verb = "grabbed"
 	}
-	slog.Info(verb+" local input devices", "count", changed, "of", total)
+	slog.Info(verb+" local input devices", "count", changed, "of", total, "took", took.Round(time.Millisecond))
+	if took > slowIsolation {
+		slog.Warn("switching input devices was slow; the mouse is frozen meanwhile", "took", took.Round(time.Millisecond))
+	}
 }
 
 // setIsolation grabs or releases only the devices not already in that state and
@@ -869,18 +872,27 @@ func (c *Capturer) setIsolation(grab bool) (changed, total int) {
 
 	apply := c.setGrabFn
 	if apply == nil {
-		apply = setGrab
+		apply = defaultSetGrab
 	}
+	// Each device gets its own goroutine because releasing a grab blocks in the
+	// kernel for about 20 ms. One after another, a desktop with 14 keyboard and
+	// pointer nodes left the mouse frozen for 300 ms on every return.
+	var wg sync.WaitGroup
 	for _, d := range pending {
-		if err := apply(d.file, grab); err != nil {
-			slog.Warn("set input isolation", "device", d.file.Name(), "grab", grab, "err", err)
-			continue
-		}
-		c.mu.Lock()
-		d.grabbed = grab
-		c.mu.Unlock()
-		changed++
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := apply(d.file, grab); err != nil {
+				slog.Warn("set input isolation", "device", d.file.Name(), "grab", grab, "err", err)
+				return
+			}
+			c.mu.Lock()
+			d.grabbed = grab
+			changed++
+			c.mu.Unlock()
+		}()
 	}
+	wg.Wait()
 	return changed, total
 }
 

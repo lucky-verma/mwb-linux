@@ -217,3 +217,38 @@ func TestLargeImagesUseFileChannelAndSameSizeChangesAreDistinct(t *testing.T) {
 		t.Fatal("large image did not use the clipboard file channel")
 	}
 }
+
+// Windows can announce a large copy after it has already moved the cursor. That
+// beat must be requested at once, not left waiting for the next crossing.
+func TestClipboardBeatJustAfterActivationIsRequested(t *testing.T) {
+	client, server := controlPair(t)
+	m := NewManager(client, "")
+
+	m.HandleActivation()
+	m.HandlePacket(&protocol.Packet{Type: protocol.Clipboard, Src: client.RemoteID})
+
+	for range 32 {
+		pkt, err := server.RecvPacket()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pkt.Type == protocol.ClipboardAsk {
+			return
+		}
+	}
+	t.Fatal("ClipboardAsk was not sent for a beat that followed the cursor")
+}
+
+func TestClipboardBeatLongAfterActivationWaits(t *testing.T) {
+	client, _ := controlPair(t)
+	m := NewManager(client, "")
+	m.activatedAt = time.Now().Add(-lateBeatWindow)
+
+	m.HandlePacket(&protocol.Packet{Type: protocol.Clipboard, Src: client.RemoteID})
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.pendingPull != client.RemoteID {
+		t.Fatal("a copy made while the cursor was already on Linux was pulled immediately")
+	}
+}

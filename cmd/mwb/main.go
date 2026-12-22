@@ -278,8 +278,8 @@ func main() {
 			// Start bidirectional capture if enabled
 			var cap *capture.Capturer
 			if *bidirectional {
-				screen := capture.GetScreenSizeXrandr()
-				slog.Info("screen detected", "width", screen.Width, "height", screen.Height)
+				screen := capture.DetectEdgeScreen(*edgeSide)
+				slog.Info("screen detected", "width", screen.Width, "height", screen.Height, "x", screen.X, "y", screen.Y)
 
 				cap = capture.New(conn, screen, *edgeSide)
 				cap.SetCaptureBackend(cfg.CaptureBackend)

@@ -34,6 +34,10 @@ const (
 	// that timing avoids downloading every Windows copy immediately.
 	remoteClipboardTimeout = 30 * time.Second
 
+	// A beat this soon after the cursor arrived belongs to a copy made just
+	// before crossing: Windows announced it later than it moved the cursor.
+	lateBeatWindow = 3 * time.Second
+
 	// maxDecompressedSize caps the inflated size of an inbound clipboard payload.
 	// maxRecvBuf only bounds the *compressed* bytes; DEFLATE can expand ~1000:1,
 	// so without an output cap a few MB of crafted data can inflate to gigabytes
@@ -63,6 +67,7 @@ type Manager struct {
 	justSet     time.Time // when we last set clipboard from remote — suppress re-send
 	pendingPull uint32    // remote ID whose large/file clipboard is waiting
 	pendingAt   time.Time // when the pending Clipboard beat arrived
+	activatedAt time.Time // when the cursor last arrived on Linux
 	stopCh      chan struct{}
 	wg          sync.WaitGroup // tracks pollClipboard goroutine for clean shutdown
 
@@ -128,7 +133,9 @@ func (m *Manager) HandlePacket(pkt *protocol.Packet) {
 // PowerToys sends a beat only when the clipboard content is not already sent
 // inline: usually a copied file or text/image larger than its inline threshold.
 // Official MWB does not answer here. It remembers the source for 30 seconds and
-// asks only when the cursor switches to the receiving machine.
+// asks only when the cursor switches to the receiving machine. The exception is
+// a beat that arrives just after that switch, which would otherwise wait for the
+// next crossing while Ctrl+V pastes the previous clipboard.
 func (m *Manager) rememberRemoteClipboard(beat *protocol.Packet) {
 	remoteID := beat.Src
 	if remoteID == 0 && m.conn != nil {
@@ -142,13 +149,26 @@ func (m *Manager) rememberRemoteClipboard(beat *protocol.Packet) {
 	m.mu.Lock()
 	m.pendingPull = remoteID
 	m.pendingAt = time.Now()
+	late := time.Since(m.activatedAt) < lateBeatWindow
 	m.mu.Unlock()
+	if late {
+		m.requestPendingClipboard()
+		return
+	}
 	slog.Info("remote clipboard waiting for Linux activation", "remoteID", remoteID)
 }
 
 // HandleActivation pulls the pending remote clipboard when the cursor arrives
 // on Linux. This is the same trigger PowerToys uses for large clipboard data.
 func (m *Manager) HandleActivation() {
+	m.mu.Lock()
+	m.activatedAt = time.Now()
+	m.mu.Unlock()
+	m.requestPendingClipboard()
+}
+
+// requestPendingClipboard asks the remote for the remembered clipboard, once.
+func (m *Manager) requestPendingClipboard() {
 	m.mu.Lock()
 	remoteID := m.pendingPull
 	pendingAt := m.pendingAt
