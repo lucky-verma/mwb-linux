@@ -59,6 +59,14 @@ func writeAligned(w io.Writer, r io.Reader, size int64) (int64, error) {
 // readAligned reads alignedLen(size) bytes from r and writes the first size of
 // them to w, discarding the sender's zero padding.
 func readAligned(w io.Writer, r io.Reader, size int64) (int64, error) {
+	// Authenticated streams end with a verified empty record instead of CBC padding.
+	if stream, ok := r.(interface{ ExpectEnd() error }); ok {
+		n, err := io.CopyN(w, r, size)
+		if err != nil {
+			return n, err
+		}
+		return n, stream.ExpectEnd()
+	}
 	buf := make([]byte, copyBufSize)
 	var consumed, written int64
 	total := alignedLen(size)

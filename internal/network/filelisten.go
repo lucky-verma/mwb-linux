@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"strings"
 	"sync"
 	"time"
 
@@ -20,11 +21,11 @@ import (
 //
 // allowedHost restricts connections to the configured peer, resolved once at
 // startup, exactly as the control listener does.
-func ListenFileChannel(port int, securityKey, machineName, allowedHost string, activeMachineID func() uint32, onFile InboundFile, stop chan struct{}) error {
+func ListenFileChannel(port int, securityKey, machineName, allowedHost string, activeControl func() *Conn, onFile InboundFile, stop chan struct{}) error {
 	if onFile == nil {
 		return fmt.Errorf("file channel listener needs a handler")
 	}
-	if activeMachineID == nil {
+	if activeControl == nil {
 		return fmt.Errorf("file channel listener needs the active control machine ID")
 	}
 
@@ -92,7 +93,7 @@ func ListenFileChannel(port int, securityKey, machineName, allowedHost string, a
 				defer transfers.Done()
 				defer func() { <-pending }()
 				defer func() { _ = raw.Close() }()
-				serveFileChannel(raw, securityKey, machineName, activeMachineID, onFile)
+				serveFileChannel(raw, securityKey, machineName, activeControl, onFile)
 			}(raw)
 		}
 	}()
@@ -102,8 +103,8 @@ func ListenFileChannel(port int, securityKey, machineName, allowedHost string, a
 
 // serveFileChannel completes the handshake on one inbound file connection and
 // hands the positioned stream to the caller's handler.
-func serveFileChannel(raw net.Conn, securityKey, machineName string, activeMachineID func() uint32, onFile InboundFile) {
-	conn, err := newSecureStream(raw, securityKey, machineName, handshakeTimeout)
+func serveFileChannel(raw net.Conn, securityKey, machineName string, activeControl func() *Conn, onFile InboundFile) {
+	conn, err := newSecureStream(raw, endpoint{clipboard: true}, securityKey, machineName, handshakeTimeout)
 	if err != nil {
 		slog.Error("file channel stream setup failed", "remote", raw.RemoteAddr(), "err", err)
 		return
@@ -123,16 +124,22 @@ func serveFileChannel(raw net.Conn, securityKey, machineName string, activeMachi
 	// MWB's ShakeHand reads a header back before it sends anything, in both
 	// roles. Without this the peer sits in ReadEx until its receive timeout and
 	// then reports the channel as rejected.
-	controlID := activeMachineID()
-	if controlID == 0 {
+	control := activeControl()
+	if control == nil || control.MachineID == 0 {
 		slog.Warn("file channel rejected: no active control connection", "remote", raw.RemoteAddr())
 		return
 	}
 	// PowerToys requires ResolveID(name) == Src and IsConnectedTo(Src). The
 	// random identity created for this file socket is not in its machine pool;
 	// the header must reuse the active control connection's identity.
-	conn.MachineID = controlID
-	ack := &protocol.Packet{Type: protocol.ClipboardPush, Src: controlID}
+	conn.MachineID = control.MachineID
+	ack := &protocol.Packet{Type: protocol.ClipboardPush, Src: control.MachineID}
+	if conn.auth != nil {
+		if first.Type != protocol.ClipboardPush || first.Src != control.RemoteID || !strings.EqualFold(first.MachineName(), control.RemoteName) {
+			return
+		}
+		ack.Type = protocol.Clipboard
+	}
 	ack.SetMachineName(machineName)
 	if err := conn.sendChannelHeader(ack); err != nil {
 		slog.Warn("file channel: could not acknowledge peer",
@@ -140,6 +147,12 @@ func serveFileChannel(raw net.Conn, securityKey, machineName string, activeMachi
 		return
 	}
 
+	if conn.auth != nil {
+		if err := conn.auth.CompleteWriting(); err != nil {
+			slog.Warn("clipboard acknowledgement failed", "err", err)
+			return
+		}
+	}
 	slog.Info("inbound file channel accepted",
 		"remote", first.MachineName(), "type", first.Type)
 

@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- Set `authenticated_stream = true` in config.toml for PowerToys 0.103.3551.
+  This selects the new protocol for both control and clipboard connections
+  (#77). Existing configurations keep their previous behavior.
+
 ## [0.6.5] - 2026-12-22
 
 ### Added

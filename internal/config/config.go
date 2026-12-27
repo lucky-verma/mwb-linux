@@ -23,9 +23,11 @@ type Config struct {
 	// FileTransfer controls the MWB file copy channel. nil = enabled.
 	FileTransfer *bool `toml:"file_transfer"`
 
+	AuthenticatedStream bool `toml:"authenticated_stream"`
+
 	// LegacyCrypto selects the stream encryption PowerToys used before 0.101: a
 	// PBKDF2 salt and AES IV both fixed at build time, at 50,000 iterations.
-	// Current PowerToys sends a random salt and IV in the clear ahead of the
+	// PowerToys 0.101 and 0.102 send a random salt and IV in the clear ahead of the
 	// ciphertext and derives at 100,000 iterations. nil = current scheme; set
 	// this only when the Windows peer is pinned to an older PowerToys.
 	LegacyCrypto *bool `toml:"legacy_crypto"`
@@ -60,6 +62,9 @@ func Load(path string) (*Config, error) {
 	var cfg Config
 	if _, err := toml.DecodeFile(path, &cfg); err != nil {
 		return nil, fmt.Errorf("decode config: %w", err)
+	}
+	if cfg.AuthenticatedStream && cfg.LegacyCryptoEnabled() {
+		return nil, fmt.Errorf("config: authenticated_stream and legacy_crypto cannot both be enabled")
 	}
 	if cfg.Host == "" {
 		return nil, fmt.Errorf("config: host is required")

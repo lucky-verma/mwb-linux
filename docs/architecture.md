@@ -49,7 +49,15 @@ which would announce that the machine itself has departed.
 
 ## Encryption and handshake
 
-The implementation follows the PowerToys MWB protocol for compatibility:
+With `authenticated_stream = true`, mwb follows the
+[PowerToys 0.103.3551 stream protocol](https://github.com/microsoft/PowerToys/blob/v0.103.3551/src/modules/MouseWithoutBorders/App/Core/AuthenticatedStream.cs).
+Both peers send a version, channel, role and random challenge. PBKDF2-SHA512
+derives a separate AES-GCM key for each direction from the pairing key and
+the two greetings in client-first order. Both peers verify an empty record
+before exchanging data. Each then sends one `Handshake` with its name and
+machine ID on the control connection, followed by `HeartbeatEx`.
+
+The default mode keeps the PowerToys 0.101 and 0.102 handshake:
 
 - Each direction opens with a 32-byte cleartext header: a 16-byte PBKDF2 salt
   followed by the 16-byte AES IV for that direction. Both are random per

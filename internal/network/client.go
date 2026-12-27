@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -26,8 +27,9 @@ const (
 // Conn represents an established, encrypted MWB connection.
 type Conn struct {
 	raw        net.Conn
-	enc        *protocol.EncryptWriter
-	dec        *protocol.DecryptReader
+	enc        io.Writer
+	dec        io.Reader
+	auth       *authenticatedConn
 	magic      uint32
 	MachineID  uint32
 	RemoteID   uint32
@@ -86,7 +88,7 @@ func warnMagicMismatch(err error) {
 func magicMismatchHint(legacy bool) string {
 	if legacy {
 		return "check that key matches the PowerToys security key; " +
-			"legacy_crypto = true is set, so remove it if Windows runs PowerToys 0.101 or newer"
+			"legacy_crypto = true is set, so remove it if Windows runs PowerToys 0.101 or 0.102"
 	}
 	return "check that key matches the PowerToys security key; " +
 		"if Windows runs PowerToys 0.100.2 or older, set legacy_crypto = true in config.toml"
@@ -152,12 +154,12 @@ func newDecryptReader(r io.Reader, securityKey string) (*protocol.DecryptReader,
 	return protocol.NewDecryptReaderWithHeader(r, securityKey)
 }
 
-// newSecureStream configures TCP options, creates the AES-CBC streams and
-// performs the IV block exchange. It stops before the handshake, because the
-// file-transfer channel shares this encrypted prefix but continues differently
-// on the adjacent clipboard port: it sends a raw Clipboard/ClipboardPush DATA
-// struct where the control channel sends a stamped Handshake packet.
-func newSecureStream(raw net.Conn, securityKey, machineName string, timeout time.Duration) (*Conn, error) {
+type endpoint struct {
+	client, clipboard bool
+}
+
+// newSecureStream leaves the handshake deadline in effect until identification.
+func newSecureStream(raw net.Conn, role endpoint, securityKey, machineName string, timeout time.Duration) (*Conn, error) {
 	if timeout <= 0 {
 		timeout = handshakeTimeout
 	}
@@ -176,36 +178,44 @@ func newSecureStream(raw net.Conn, securityKey, machineName string, timeout time
 		_ = tc.SetReadBuffer(320 * 1024)
 	}
 
-	// Send side first, receive side second. PowerToys builds its encrypted and
-	// decrypted streams lazily, so it may well read before it writes: if we
-	// blocked on its header before flushing our own, both ends would sit
-	// waiting for the other to speak first. The order is harmless in legacy
-	// mode, where neither side sends a header at all.
-	enc, err := newEncryptWriter(raw, securityKey)
-	if err != nil {
-		return nil, fmt.Errorf("encrypt stream: %w", err)
-	}
-
-	// IV exchange: send random 16-byte block, read peer's random block
 	ranData := make([]byte, 16)
-	if _, err := rand.Read(ranData); err != nil {
-		return nil, fmt.Errorf("rand: %w", err)
-	}
-	if _, err := enc.Write(ranData); err != nil {
-		return nil, fmt.Errorf("send IV block: %w", err)
-	}
+	_, _ = rand.Read(ranData)
+	c := &Conn{raw: raw, magic: magic, LocalName: machineName}
+	if authenticatedStream.Load() {
+		stream, err := openAuthenticated(raw, securityKey, role.client, role.clipboard)
+		if err != nil {
+			return nil, err
+		}
+		c.auth, c.enc, c.dec = stream, stream, stream
+	} else {
+		// Send side first, receive side second. PowerToys builds its encrypted and
+		// decrypted streams lazily, so it may well read before it writes: if we
+		// blocked on its header before flushing our own, both ends would sit
+		// waiting for the other to speak first. The order is harmless in legacy
+		// mode, where neither side sends a header at all.
+		enc, err := newEncryptWriter(raw, securityKey)
+		if err != nil {
+			return nil, fmt.Errorf("encrypt stream: %w", err)
+		}
 
-	dec, err := newDecryptReader(raw, securityKey)
-	if err != nil {
-		return nil, fmt.Errorf("decrypt stream: %w", err)
-	}
-	peerRan := make([]byte, 16)
-	if _, err := io.ReadFull(dec, peerRan); err != nil {
-		return nil, fmt.Errorf("read IV block: %w", err)
-	}
+		// IV exchange: send random 16-byte block, read peer's random block
+		if _, err := enc.Write(ranData); err != nil {
+			return nil, fmt.Errorf("send IV block: %w", err)
+		}
 
+		dec, err := newDecryptReader(raw, securityKey)
+		if err != nil {
+			return nil, fmt.Errorf("decrypt stream: %w", err)
+		}
+		peerRan := make([]byte, 16)
+		if _, err := io.ReadFull(dec, peerRan); err != nil {
+			return nil, fmt.Errorf("read IV block: %w", err)
+		}
+
+		c.enc, c.dec = enc, dec
+	}
 	// Keep the same identity across inbound/outbound races and reconnects.
-	machineID := uint32(ranData[0])<<24 | uint32(ranData[1])<<16 | uint32(ranData[2])<<8 | uint32(ranData[3])
+	machineID := binary.BigEndian.Uint32(ranData)
 	if machineID == 0 || machineID == 255 {
 		machineID = 1
 	}
@@ -217,22 +227,14 @@ func newSecureStream(raw net.Conn, securityKey, machineName string, timeout time
 	}
 	machineIDMu.Unlock()
 
-	c := &Conn{
-		raw:       raw,
-		enc:       enc,
-		dec:       dec,
-		magic:     magic,
-		MachineID: machineID,
-		LocalName: machineName,
-	}
-
+	c.MachineID = machineID
 	return c, nil
 }
 
 // setupConn establishes the control connection: secure stream, then handshake.
 // Outbound connections always take this path.
 func setupConn(raw net.Conn, securityKey, machineName string, timeout time.Duration) (*Conn, error) {
-	c, err := newSecureStream(raw, securityKey, machineName, timeout)
+	c, err := newSecureStream(raw, endpoint{client: true}, securityKey, machineName, timeout)
 	if err != nil {
 		return nil, err
 	}
@@ -518,7 +520,7 @@ func ListenAndAccept(port int, securityKey, machineName, allowedHost string, onF
 
 				slog.Info("incoming connection", "remote", raw.RemoteAddr())
 
-				conn, err := newSecureStream(raw, securityKey, machineName, handshakeTimeout)
+				conn, err := newSecureStream(raw, endpoint{}, securityKey, machineName, handshakeTimeout)
 				if err != nil {
 					slog.Error("incoming stream setup failed", "remote", raw.RemoteAddr(), "err", err)
 					_ = raw.Close()
@@ -536,7 +538,7 @@ func ListenAndAccept(port int, securityKey, machineName, allowedHost string, onF
 					return
 				}
 
-				if first.Type == protocol.Clipboard || first.Type == protocol.ClipboardPush {
+				if conn.auth == nil && (first.Type == protocol.Clipboard || first.Type == protocol.ClipboardPush) {
 					if onFile == nil {
 						slog.Debug("file transfer offered but no handler registered", "remote", raw.RemoteAddr())
 						_ = raw.Close()
@@ -591,6 +593,24 @@ func (c *Conn) doHandshake(machineName string, first *protocol.Packet) error {
 		Des:  0,
 	}
 
+	if c.auth != nil {
+		hs.SetMachineName(machineName)
+		if err := c.SendPacket(hs); err != nil {
+			return err
+		}
+		if first == nil {
+			var err error
+			first, err = c.RecvPacket()
+			if err != nil {
+				return err
+			}
+		}
+		if first.Type != protocol.Handshake || first.Src == c.MachineID || first.Src == 0 || first.Src == protocol.IDAll || strings.TrimSpace(first.MachineName()) == "" {
+			return errors.New("invalid PowerToys machine identification")
+		}
+		c.RemoteID, c.RemoteName = first.Src, first.MachineName()
+		return nil
+	}
 	// Random machine fields for challenge
 	challenge := make([]byte, 16)
 	_, _ = rand.Read(challenge)
@@ -798,7 +818,7 @@ func DialFile(addr, securityKey, machineName string, machineID uint32, timeout t
 		return nil, fmt.Errorf("dial file channel: %w", err)
 	}
 
-	c, err := newSecureStream(raw, securityKey, machineName, timeout)
+	c, err := newSecureStream(raw, endpoint{client: true, clipboard: true}, securityKey, machineName, timeout)
 	if err != nil {
 		_ = raw.Close()
 		return nil, err
@@ -829,9 +849,15 @@ func DialFile(addr, securityKey, machineName string, machineID uint32, timeout t
 		_ = raw.Close()
 		return nil, fmt.Errorf("receive file channel header: %w", err)
 	}
-	if reply.Type != protocol.Clipboard && reply.Type != protocol.ClipboardPush {
+	if reply.Type != protocol.Clipboard && (c.auth != nil || reply.Type != protocol.ClipboardPush) {
 		_ = raw.Close()
 		return nil, fmt.Errorf("receive file channel header: unexpected type %d", reply.Type)
+	}
+	if c.auth != nil {
+		if err := c.auth.ExpectEnd(); err != nil {
+			_ = raw.Close()
+			return nil, fmt.Errorf("clipboard acknowledgement: %w", err)
+		}
 	}
 	c.RemoteName = reply.MachineName()
 	c.RemoteID = reply.Src

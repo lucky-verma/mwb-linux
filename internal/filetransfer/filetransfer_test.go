@@ -360,7 +360,7 @@ func TestSend_RoundTripsThroughReceive(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	if err := Send(&buf, src, DefaultMaxSize); err != nil {
+	if err := Send(&buf, src, DefaultMaxSize, false); err != nil {
 		t.Fatal(err)
 	}
 
@@ -383,7 +383,7 @@ func TestSend_RoundTripsThroughReceive(t *testing.T) {
 
 func TestSend_RefusesDirectoriesAndOversize(t *testing.T) {
 	dir := t.TempDir()
-	if err := Send(&bytes.Buffer{}, dir, DefaultMaxSize); !errors.Is(err, ErrUnsafeName) {
+	if err := Send(&bytes.Buffer{}, dir, DefaultMaxSize, false); !errors.Is(err, ErrUnsafeName) {
 		t.Errorf("sending a directory: err = %v, want ErrUnsafeName", err)
 	}
 
@@ -391,7 +391,7 @@ func TestSend_RefusesDirectoriesAndOversize(t *testing.T) {
 	if err := os.WriteFile(big, bytes.Repeat([]byte("z"), 2048), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := Send(&bytes.Buffer{}, big, 1024); !errors.Is(err, ErrSizeRejected) {
+	if err := Send(&bytes.Buffer{}, big, 1024, false); !errors.Is(err, ErrSizeRejected) {
 		t.Errorf("sending over the cap: err = %v, want ErrSizeRejected", err)
 	}
 }

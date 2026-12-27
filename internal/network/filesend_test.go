@@ -48,7 +48,7 @@ func receivingListener(t *testing.T) (addr string, wait func() string) {
 		gotPath = res.Path
 	}
 
-	if err := ListenFileChannel(port, testKey, "listener", "127.0.0.1", staticMachineID(77), onFile, stop); err != nil {
+	if err := ListenFileChannel(port, testKey, "listener", "127.0.0.1", staticControl, onFile, stop); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { close(stop) })
@@ -205,7 +205,7 @@ func TestFileSender_AnnouncesAPush(t *testing.T) {
 		_, err := filetransfer.Receive(c.Reader(), dir, filetransfer.DefaultMaxSize)
 		receiveDone <- err
 	}
-	if err := ListenFileChannel(port, testKey, "listener", "127.0.0.1", staticMachineID(77), onFile, stop); err != nil {
+	if err := ListenFileChannel(port, testKey, "listener", "127.0.0.1", staticControl, onFile, stop); err != nil {
 		t.Fatal(err)
 	}
 	defer close(stop)
@@ -250,7 +250,7 @@ func TestFileChannel_HandshakeIsExchangedBothWays(t *testing.T) {
 	onFile := func(c *Conn, push bool) {
 		_, _ = filetransfer.Receive(c.Reader(), dir, filetransfer.DefaultMaxSize)
 	}
-	if err := ListenFileChannel(port, testKey, "listener", "127.0.0.1", staticMachineID(77), onFile, stop); err != nil {
+	if err := ListenFileChannel(port, testKey, "listener", "127.0.0.1", staticControl, onFile, stop); err != nil {
 		t.Fatal(err)
 	}
 	defer close(stop)
@@ -296,7 +296,7 @@ func TestDialFile_SendsRawPasteableChannelHeader(t *testing.T) {
 		}
 		defer func() { _ = raw.Close() }()
 
-		peer, setupErr := newSecureStream(raw, testKey, "windows", 5*time.Second)
+		peer, setupErr := newSecureStream(raw, endpoint{}, testKey, "windows", 5*time.Second)
 		if setupErr != nil {
 			seen <- observed{err: setupErr}
 			return
@@ -346,6 +346,15 @@ func TestDialFile_SendsRawPasteableChannelHeader(t *testing.T) {
 // the control port means a pushing peer is never answered, which is how this
 // direction failed silently for a whole release.
 func TestListenFileChannel_ReceivesAPush(t *testing.T) {
+	t.Run("CBC", testFilePush)
+	t.Run("authenticated", func(t *testing.T) {
+		SetAuthenticatedStream(true)
+		defer SetAuthenticatedStream(false)
+		testFilePush(t)
+	})
+}
+
+func testFilePush(t *testing.T) {
 	port := freePort(t)
 	dir := t.TempDir()
 
@@ -364,16 +373,16 @@ func TestListenFileChannel_ReceivesAPush(t *testing.T) {
 		}
 		gotPath = res.Path
 	}
-	if err := ListenFileChannel(port, testKey, "listener", "127.0.0.1", staticMachineID(77), onFile, stop); err != nil {
+	if err := ListenFileChannel(port, testKey, "listener", "127.0.0.1", staticControl, onFile, stop); err != nil {
 		t.Fatal(err)
 	}
 	defer close(stop)
 	time.Sleep(200 * time.Millisecond)
 
-	body := bytes.Repeat([]byte("inbound"), 500)
+	body := bytes.Repeat([]byte("inbound"), 5001)
 	sender := FileSender{
 		Addr: fmt.Sprintf("127.0.0.1:%d", port), SecurityKey: testKey,
-		MachineName: "sender", MachineID: 42, DialTimeout: 5 * time.Second,
+		MachineName: "sender", MachineID: 42, RemoteID: 77, RemoteName: "listener", DialTimeout: 5 * time.Second,
 	}
 	if err := sender.Send([]string{writeTemp(t, "pushed.bin", body)}); err != nil {
 		t.Fatalf("Send: %v", err)

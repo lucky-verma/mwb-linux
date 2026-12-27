@@ -30,7 +30,7 @@ func secureTestPair(t *testing.T, name string) (*Conn, *Conn) {
 			accepted <- result{err: err}
 			return
 		}
-		conn, err := newSecureStream(raw, key, "reconnect-test-peer", 5*time.Second)
+		conn, err := newSecureStream(raw, endpoint{}, key, "reconnect-test-peer", 5*time.Second)
 		if err != nil {
 			_ = raw.Close()
 		}
@@ -42,7 +42,7 @@ func secureTestPair(t *testing.T, name string) (*Conn, *Conn) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = raw.Close() })
-	conn, err := newSecureStream(raw, key, name, 5*time.Second)
+	conn, err := newSecureStream(raw, endpoint{}, key, name, 5*time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}

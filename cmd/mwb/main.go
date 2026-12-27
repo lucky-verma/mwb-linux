@@ -117,6 +117,7 @@ func main() {
 
 	// PowerToys 0.101 changed the stream encryption. Pick the scheme before any
 	// connection is attempted.
+	network.SetAuthenticatedStream(cfg.AuthenticatedStream)
 	network.SetLegacyCrypto(cfg.LegacyCryptoEnabled())
 	if cfg.LegacyCryptoEnabled() {
 		slog.Warn("legacy_crypto is set: using the stream encryption PowerToys used before 0.101")
@@ -158,7 +159,7 @@ func main() {
 	// File transfer runs on its own connection. A nil handler leaves inbound
 	// file connections rejected and stops the clipboard from offering to send.
 	var activeClip atomic.Pointer[clipboard.Manager]
-	var activeMachineID atomic.Uint32
+	var activeControl atomic.Pointer[network.Conn]
 	var onFile network.InboundFile
 	if cfg.FileTransferEnabled() {
 		maxFile := cfg.MaxFileSize
@@ -198,7 +199,7 @@ func main() {
 	// MWB dials skClipboardServer for them, so a client that only listens on
 	// the control port is never offered a file.
 	if onFile != nil {
-		if err := network.ListenFileChannel(cfg.ClipboardPort(), cfg.Key, cfg.Name, cfg.Host, activeMachineID.Load, onFile, serverStop); err != nil {
+		if err := network.ListenFileChannel(cfg.ClipboardPort(), cfg.Key, cfg.Name, cfg.Host, activeControl.Load, onFile, serverStop); err != nil {
 			slog.Error("inbound file transfers disabled", "port", cfg.ClipboardPort(), "err", err)
 		}
 	}
@@ -237,7 +238,7 @@ func main() {
 				network.DrainDuplicates(incomingCh, dupStop)
 				close(dupDone)
 			}()
-			activeMachineID.Store(conn.MachineID)
+			activeControl.Store(conn)
 			handler.OnBecameActive = nil
 			handler.OnActivated = nil
 			handler.OnReclaimed = nil
@@ -257,6 +258,7 @@ func main() {
 						SecurityKey: cfg.Key,
 						MachineName: cfg.Name,
 						MachineID:   conn.MachineID,
+						RemoteID:    conn.RemoteID, RemoteName: conn.RemoteName,
 						MaxSize:     cfg.MaxFileSize,
 						DialTimeout: fileDialTimeout,
 					}
@@ -325,7 +327,7 @@ func main() {
 				activeClip.CompareAndSwap(clipMgr, nil)
 				clipMgr.Stop() // waits for goroutine via WaitGroup
 			}
-			activeMachineID.CompareAndSwap(conn.MachineID, 0)
+			activeControl.CompareAndSwap(conn, nil)
 
 			close(dupStop)
 			<-dupDone
