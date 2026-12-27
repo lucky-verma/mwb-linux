@@ -5,25 +5,37 @@ package capture
 import (
 	"testing"
 	"time"
+
+	"github.com/lucky-verma/mwb-linux/internal/network"
+	"github.com/lucky-verma/mwb-linux/internal/protocol"
 )
 
 // The local cursor was left on the remote screen and the remote machine's own
 // mouse then crossed back. The tracked position never moves in that case.
-//
-// State is set directly instead of crossing for real: a crossing grabs every
-// input device on the machine running the tests.
 func TestAcceptsActivationFromRemoteMouseWhileOursIsIdle(t *testing.T) {
 	for _, edge := range []string{"left", "right"} {
-		c := New(nil, ScreenInfo{Width: 1280, Height: 800}, edge)
-		c.active = false
+		c, grabbed := newFakeIsolated(t, 2)
+		pointer := &recordingPointer{}
+		c.pointer = pointer
+		c.screen = ScreenInfo{Width: 1280, Height: 800}
+		c.edgeSide = edge
+		c.remoteW = 1920
 		c.remoteX = c.remoteW / 2
+		c.applyIsolation()
+		if grabbed() != 2 {
+			t.Fatal("expected mouse and keyboard to be isolated")
+		}
+		h := network.Handler{ShouldActivate: c.AcceptsActivation, OnActivated: func() { c.SetActive(true) }}
+		switched := &protocol.Packet{Type: protocol.MachineSwitched}
 		c.lastMotion = time.Now()
-		if c.AcceptsActivation() {
+		h.HandlePacket(switched)
+		if c.IsActive() || grabbed() != 2 || pointer.moved {
 			t.Fatalf("%s: accepted an arrival while our own pointer was moving", edge)
 		}
 		c.lastMotion = time.Now().Add(-remoteMotionIdle)
-		if !c.AcceptsActivation() {
-			t.Fatalf("%s: rejected the remote mouse while ours was idle", edge)
+		h.HandlePacket(switched)
+		if !c.IsActive() || !pointer.moved || grabbed() != 0 {
+			t.Fatalf("%s: idle return failed to restore the pointer and both devices", edge)
 		}
 	}
 }
