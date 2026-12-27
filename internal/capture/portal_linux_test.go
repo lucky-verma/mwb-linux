@@ -135,6 +135,7 @@ func TestPortalDeactivationRestoresLocalOwnership(t *testing.T) {
 		screen:     ScreenInfo{Width: 1920, Height: 1080},
 		barrierIDs: map[uint32]struct{}{1: {}},
 	}
+	owner.native = p
 	p.handleActivated(map[string]dbus.Variant{
 		"activation_id":   dbus.MakeVariant(uint32(7)),
 		"barrier_id":      dbus.MakeVariant(uint32(1)),

@@ -133,6 +133,10 @@ func TestRunAutoSelectsNativePortalOnLiveWayland(t *testing.T) {
 	if got := c.screen; got != fake.screen {
 		t.Fatalf("screen = %+v, want %+v", got, fake.screen)
 	}
+	if !c.switchToRemote(540) {
+		t.Fatal("native crossing failed")
+	}
+	c.SetActive(true)
 	c.Stop()
 	if !fake.closed {
 		t.Fatal("Stop did not close native backend")

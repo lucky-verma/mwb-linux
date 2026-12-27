@@ -828,7 +828,12 @@ func (c *Capturer) applyIsolation() {
 	c.grabMu.Lock()
 	defer c.grabMu.Unlock()
 
-	suppress := !c.IsActive()
+	c.mu.Lock()
+	native, suppress := c.native != nil, !c.active
+	c.mu.Unlock()
+	if native {
+		return // The compositor owns input isolation during portal capture.
+	}
 	if suppress {
 		// A device plugged in while the cursor was away still has to be grabbed.
 		c.refreshDevices()
