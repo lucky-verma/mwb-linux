@@ -44,7 +44,7 @@ jobs:
           go-version: stable
 
       - name: Lint
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10
         with:
           # Must read the export data of the Go that "stable" installs:
           # v2.13.1 fails every package at typecheck on Go 1.27.3+.
