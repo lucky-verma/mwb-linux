@@ -57,17 +57,21 @@ Run `mwb` to control Linux with your Windows mouse and keyboard. Move the pointe
 
 ### PowerToys compatibility
 
-[PowerToys 0.103.3551](https://github.com/microsoft/PowerToys/releases/tag/v0.103.3551)
-changed how Mouse Without Borders opens a connection. For that version, add
-the following line to `~/.config/mwb/config.toml` and restart mwb.
+Use **Mouse Without Borders in PowerToys** on Windows. The standalone
+[classic app is unsupported](https://github.com/lucky-verma/mwb-linux/issues/51).
+`legacy_crypto` is for older PowerToys releases only.
+
+For [PowerToys 0.103.3551](https://github.com/microsoft/PowerToys/releases/tag/v0.103.3551)
+and [0.103.3622](https://github.com/microsoft/PowerToys/releases/tag/v0.103.3622),
+add this line to `~/.config/mwb/config.toml` and restart mwb.
 
 ```toml
 authenticated_stream = true
 ```
 
-Keep your pairing key and remove `legacy_crypto` if you set it. This option
-requires a build with [#77](https://github.com/lucky-verma/mwb-linux/issues/77)
-support. Version 0.6.5 ignores it.
+Keep your pairing key and remove `legacy_crypto` if you set it. Use a build
+with [#78](https://github.com/lucky-verma/mwb-linux/pull/78). Version 0.6.5
+ignores `authenticated_stream`.
 
 For PowerToys 0.101 and 0.102, leave both options off. For 0.100.2 or older,
 set only `legacy_crypto = true`.
@@ -371,7 +375,8 @@ systemctl --user restart mwb
 
 ### "Connection reset by peer" or a timeout
 
-Check the Mouse Without Borders log on Windows. If it says
+If mwb 0.6.5 logs `read IV block` after a PowerToys update, check the
+Windows version first. If the Mouse Without Borders log on Windows says
 `UnsupportedProtocolVersionException`, the two clients disagree on the
 protocol version. See [PowerToys compatibility](#powertoys-compatibility).
 
