@@ -26,16 +26,9 @@
 
 ## What is this?
 
-MWB Linux is a native Linux client that connects to **Microsoft PowerToys Mouse Without Borders** on Windows. Move your mouse to the edge of the screen, and it seamlessly jumps to the other machine — along with your keyboard and clipboard.
+MWB Linux connects your Linux desktop to **Mouse Without Borders** in Microsoft PowerToys.
 
-```mermaid
-flowchart LR
-    A["🐧 <b>Linux PC</b><br/>Mouse · Keyboard"] <-->|" 🖱️ Mouse · ⌨️ Keyboard · 📋 Clipboard "| B["🪟 <b>Windows PC</b><br/>Mouse · Keyboard"]
-```
-
-> Move your mouse to the screen edge — the cursor seamlessly jumps to the other machine.
-
-No extra software needed on Windows beyond PowerToys, which bundles Mouse Without Borders.
+Run `mwb` to control Linux with your Windows mouse and keyboard. Move the pointer across the shared screen edge to switch desktops. With `mwb -bidi`, you can also control Windows from Linux.
 
 ## Features
 
@@ -62,9 +55,10 @@ No extra software needed on Windows beyond PowerToys, which bundles Mouse Withou
 
 ## Installation
 
-**PowerToys compatibility:** v0.6.3 defaults to PowerToys 0.101 or newer.
-If Windows runs PowerToys 0.100.2 or older, add `legacy_crypto = true` to
-`~/.config/mwb/config.toml` before upgrading. Keep your existing security key.
+**PowerToys compatibility** — This Wayland draft targets PowerToys 0.101 and
+0.102. For 0.100.2 or older, set `legacy_crypto = true` in
+`~/.config/mwb/config.toml`. PowerToys 0.103 needs the separate
+[authenticated stream changes](https://github.com/lucky-verma/mwb-linux/pull/78).
 
 ### One-Line Install (Ubuntu/Debian)
 
@@ -377,8 +371,7 @@ systemctl --user restart mwb
 
 Both sides must use the same security key and the same stream encryption.
 Copy the key from PowerToys again. If Windows runs PowerToys 0.100.2 or older,
-set `legacy_crypto = true` in `config.toml`; on PowerToys 0.101 or newer, remove
-it.
+set `legacy_crypto = true` in `config.toml`. On 0.101 or 0.102, remove it.
 
 ### Cursor bounces back immediately
 
@@ -455,10 +448,21 @@ make build-wayland
 make test-wayland
 ```
 
-Set `capture_backend = "portal"` while testing. The compositor must implement
-the XDG InputCapture portal. The first run may show a desktop permission dialog.
-This build does not read or grab `/dev/input/event*`; captured input comes only
-from the compositor through libei.
+On NixOS you can build in a temporary shell with
+`nix-shell -p go gnumake gcc pkg-config libei wl-clipboard`. Run
+`make build-wayland` inside that shell.
+
+Set `capture_backend = "portal"` in `~/.config/mwb/config.toml`. Stop any
+running mwb instance first. From your Wayland desktop, run
+`./mwb -bidi -edge right` if Windows is on your right. Use `left` otherwise.
+The compositor must provide the XDG InputCapture portal and may ask for
+permission.
+
+Look for `backend=portal/libei` in the capture log. This mode gets input
+from the compositor and leaves raw devices alone. The separate
+`backend=wayland` line only confirms clipboard access. If you see
+`backend=x11`, check the binary you started. `make install` rebuilds the
+default binary without portal support.
 
 ## Acknowledgments
 
