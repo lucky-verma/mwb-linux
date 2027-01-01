@@ -19,14 +19,10 @@ func (c *Capturer) canForwardNativeInput() bool {
 }
 
 func (c *Capturer) handleNativeMotion(dx, dy int32) {
-	if !c.canForwardNativeInput() {
-		return
-	}
-	if dx != 0 {
-		c.handleRelWithMultiplier(inputEvent{Type: evRel, Code: relX, Value: dx}, 1.0)
-	}
-	if dy != 0 {
-		c.handleRelWithMultiplier(inputEvent{Type: evRel, Code: relY, Value: dy}, 1.0)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.active {
+		c.moveRemoteLocked(dx, dy)
 	}
 }
 
@@ -54,9 +50,9 @@ func (c *Capturer) handleNativeScroll(horizontal, vertical int32) {
 	absX := int32(float64(c.remoteX) / float64(c.remoteW) * 65535)
 	absY := int32(float64(c.remoteY) / float64(c.remoteH) * 65535)
 	if vertical != 0 {
-		c.sendMouseLocked(absX, absY, vertical, protocol.WM_MOUSEWHEEL)
+		c.sendMouse(absX, absY, vertical, protocol.WM_MOUSEWHEEL)
 	}
 	if horizontal != 0 {
-		c.sendMouseLocked(absX, absY, horizontal, protocol.WM_MOUSEHWHEEL)
+		c.sendMouse(absX, absY, horizontal, protocol.WM_MOUSEHWHEEL)
 	}
 }

@@ -650,9 +650,20 @@ func (c *Capturer) switchToRemote(y int32) bool {
 	c.remoteX = pixelX
 	c.remoteY = int32(entryFraction * float64(remoteH))
 	c.canReturn = false
+	// libei forwards motion immediately. Finish the landing before it can
+	// move the pointer, or a delayed X11 retry will undo the first movement.
+	native := c.native != nil
+	if native && c.conn != nil && !c.sendMouse(entryX, entryY, 0, protocol.WM_MOUSEMOVE) {
+		c.active = true
+		c.mu.Unlock()
+		return false
+	}
 	c.mu.Unlock()
 
 	slog.Info("screen edge hit, switching to remote", "edge", edgeSide, "y", y)
+	if native {
+		return true
+	}
 	c.applyIsolation()
 
 	conn := c.conn
@@ -1002,44 +1013,29 @@ func applyAcceleration(delta int32, mult float64) int32 {
 
 func (c *Capturer) handleRel(ev inputEvent) {
 	c.mu.Lock()
-	multiplier := c.accelMult
-	c.mu.Unlock()
-	c.handleRelWithMultiplier(ev, multiplier)
-}
-
-func (c *Capturer) handleRelWithMultiplier(ev inputEvent, multiplier float64) {
-	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.active {
 		return
 	}
-	if ev.Code == relX || ev.Code == relY {
-		c.lastMotion = time.Now()
-	}
 
 	switch ev.Code {
 	case relX:
-		c.remoteX += applyAcceleration(ev.Value, multiplier)
-		if c.remoteX < 0 {
-			c.remoteX = 0
-		}
-		if c.remoteX > c.remoteW {
-			c.remoteX = c.remoteW
-		}
+		c.moveRemoteLocked(applyAcceleration(ev.Value, c.accelMult), 0)
 	case relY:
-		c.remoteY += applyAcceleration(ev.Value, multiplier)
-		if c.remoteY < 0 {
-			c.remoteY = 0
-		}
-		if c.remoteY > c.remoteH {
-			c.remoteY = c.remoteH
-		}
+		c.moveRemoteLocked(0, applyAcceleration(ev.Value, c.accelMult))
 	case relWheel:
-		c.sendMouseLocked(0, 0, ev.Value*120, protocol.WM_MOUSEWHEEL)
-		return
-	default:
+		c.sendMouse(0, 0, ev.Value*120, protocol.WM_MOUSEWHEEL)
+	}
+}
+
+// Apply both axes of one motion before checking the return edge.
+func (c *Capturer) moveRemoteLocked(dx, dy int32) {
+	if dx == 0 && dy == 0 {
 		return
 	}
+	c.lastMotion = time.Now()
+	c.remoteX = int32(max(0, min(int64(c.remoteX)+int64(dx), int64(c.remoteW))))
+	c.remoteY = int32(max(0, min(int64(c.remoteY)+int64(dy), int64(c.remoteH))))
 
 	// Like the local edge gate, require deliberate inward movement before return.
 	// This prevents jitter/momentum from the initial switch from bouncing back.
@@ -1103,7 +1099,7 @@ func (c *Capturer) handleRelWithMultiplier(ev inputEvent, multiplier float64) {
 	// Send absolute mouse position to remote
 	absX := int32(float64(c.remoteX) / float64(c.remoteW) * 65535)
 	absY := int32(float64(c.remoteY) / float64(c.remoteH) * 65535)
-	c.sendMouseLocked(absX, absY, 0, protocol.WM_MOUSEMOVE)
+	c.sendMouse(absX, absY, 0, protocol.WM_MOUSEMOVE)
 }
 
 func (c *Capturer) handleKey(ev inputEvent) {
@@ -1213,7 +1209,7 @@ func mouseButtonMessage(code uint16, value int32) (flags, buttonID int32, ok boo
 	}
 }
 
-func (c *Capturer) sendMouse(x, y, wheelDelta, flags int32) {
+func (c *Capturer) sendMouse(x, y, wheelDelta, flags int32) bool {
 	pkt := &protocol.Packet{
 		Type: protocol.Mouse,
 		Src:  c.conn.MachineID,
@@ -1226,22 +1222,7 @@ func (c *Capturer) sendMouse(x, y, wheelDelta, flags int32) {
 
 	if err := c.conn.SendPacket(pkt); err != nil {
 		slog.Debug("send mouse failed", "err", err)
+		return false
 	}
-}
-
-// sendMouseLocked sends a mouse packet (caller must hold c.mu).
-func (c *Capturer) sendMouseLocked(x, y, wheelDelta, flags int32) {
-	pkt := &protocol.Packet{
-		Type: protocol.Mouse,
-		Src:  c.conn.MachineID,
-		Des:  c.conn.RemoteID,
-	}
-	pkt.Mouse.X = x
-	pkt.Mouse.Y = y
-	pkt.Mouse.WheelDelta = wheelDelta
-	pkt.Mouse.DwFlags = flags
-
-	if err := c.conn.SendPacket(pkt); err != nil {
-		slog.Debug("send mouse failed", "err", err)
-	}
+	return true
 }

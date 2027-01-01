@@ -132,7 +132,11 @@ command running successfully.
 An optional `wayland_portal` build uses the XDG InputCapture portal instead.
 The compositor provides screen zones, owns the edge barriers, and sends the
 captured keyboard and pointer events over libei. This path does not scan or
-grab raw input devices. It supports portal versions 1 and 2, keeps separate
+grab raw input devices. It sends the entry position once before forwarding
+motion, since libei can deliver the first movement immediately. Each motion
+updates both axes before checking for a return to Linux.
+
+The backend supports portal versions 1 and 2, keeps separate
 barriers for disconnected monitor segments, and returns local ownership if the
 portal disables or closes a capture. It remains experimental until it has been
 tested on real KDE, GNOME, and Hyprland sessions.

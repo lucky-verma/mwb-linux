@@ -10,6 +10,9 @@ import (
 	"time"
 
 	"github.com/godbus/dbus/v5"
+
+	"github.com/lucky-verma/mwb-linux/internal/protocol"
+	"github.com/lucky-verma/mwb-linux/internal/testpeer"
 )
 
 func TestPortalSetupErrorMarksOnlyMissingPortal(t *testing.T) {
@@ -112,6 +115,66 @@ func TestNativeInputDoesNotUseRawDeviceGracePeriod(t *testing.T) {
 	}
 	if !c.canForwardNativeInput() {
 		t.Fatal("compositor-captured input should be forwarded immediately")
+	}
+}
+
+func TestPortalLandingPrecedesFirstMotion(t *testing.T) {
+	client, peer := testpeer.ControlPair(t)
+	screen := ScreenInfo{Width: 1920, Height: 1080}
+	c := New(client, screen, "right")
+	c.native = &fakeNativeCapture{screen: screen}
+	c.findDevicesFn = func() ([]string, error) { return nil, nil }
+	defer c.Stop()
+	if !c.switchToRemote(540) {
+		t.Fatal("portal crossing failed")
+	}
+	c.handleNativeMotion(20, 10)
+	c.wg.Wait() // Any queued entry retries must precede the end marker.
+	if err := client.SendPacket(&protocol.Packet{Type: protocol.Hi}); err != nil {
+		t.Fatal(err)
+	}
+	timeout := time.AfterFunc(5*time.Second, func() { _ = peer.Close() })
+	defer timeout.Stop()
+	var moves []protocol.MouseData
+	for {
+		p, err := peer.RecvPacket()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p.Type == protocol.Hi {
+			break
+		}
+		if p.Type == protocol.Mouse {
+			moves = append(moves, p.Mouse)
+		}
+	}
+	if len(moves) != 2 || moves[0].X >= moves[1].X || moves[0].Y >= moves[1].Y {
+		t.Fatalf("want one landing followed by one diagonal move, got %v", moves)
+	}
+}
+
+func TestPortalDiagonalReturnKeepsBothAxes(t *testing.T) {
+	for _, edge := range []string{"left", "right"} {
+		screen := ScreenInfo{Width: 1920, Height: 1080}
+		native := &fakeNativeCapture{screen: screen}
+		c := New(nil, screen, edge)
+		c.native = native
+		c.findDevicesFn = func() ([]string, error) {
+			t.Fatal("portal crossing touched evdev")
+			return nil, nil
+		}
+		if !c.switchToRemote(540) {
+			t.Fatal("portal crossing failed")
+		}
+		c.canReturn = true
+		dx := c.remoteW
+		if edge == "right" {
+			dx = -dx
+		}
+		c.handleNativeMotion(dx, 90)
+		if !native.reentered || native.reenterY != 630 || !c.IsActive() {
+			t.Errorf("%s return at y=%d, want 630 and local control", edge, native.reenterY)
+		}
 	}
 }
 

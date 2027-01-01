@@ -41,7 +41,7 @@ func TestOwnMotionAtFarEdgeRestartsIdleTimer(t *testing.T) {
 	c.canReturn = true
 	c.lastMotion = time.Now().Add(-time.Minute)
 	// Moving to the return edge exits before anything is sent to the remote.
-	c.handleRelWithMultiplier(inputEvent{Type: evRel, Code: relX, Value: 4000}, 1)
+	c.handleRel(inputEvent{Type: evRel, Code: relX, Value: 4000})
 	if time.Since(c.lastMotion) >= remoteMotionIdle {
 		t.Fatal("pointer motion did not restart the idle timer")
 	}

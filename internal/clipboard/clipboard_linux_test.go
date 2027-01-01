@@ -6,54 +6,20 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"net"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/lucky-verma/mwb-linux/internal/network"
 	"github.com/lucky-verma/mwb-linux/internal/protocol"
+	"github.com/lucky-verma/mwb-linux/internal/testpeer"
 )
-
-func controlPair(t *testing.T) (*network.Conn, *network.Conn) {
-	t.Helper()
-	probe, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	port := probe.Addr().(*net.TCPAddr).Port
-	_ = probe.Close()
-
-	stop := make(chan struct{})
-	incoming, err := network.ListenAndAccept(port, "TestSecurityKey!!", "windows", "127.0.0.1", nil, stop)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { close(stop) })
-
-	client, err := network.Connect(fmt.Sprintf("127.0.0.1:%d", port), "TestSecurityKey!!", "linux", 5*time.Second)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = client.Close() })
-
-	var server *network.Conn
-	select {
-	case server = <-incoming:
-	case <-time.After(5 * time.Second):
-		t.Fatal("listener did not return the control connection")
-	}
-	t.Cleanup(func() { _ = server.Close() })
-
-	return client, server
-}
 
 // Official PowerToys sends Clipboard (a beat) for files and oversized data,
 // remembers it, and waits until the cursor switches to the receiving machine
 // before sending ClipboardAsk. Asking on the beat itself downloads every file
 // the user merely copies on Windows.
 func TestClipboardBeatWaitsForActivationBeforeRequest(t *testing.T) {
-	client, server := controlPair(t)
+	client, server := testpeer.ControlPair(t)
 	m := NewManager(client, "")
 
 	m.HandlePacket(&protocol.Packet{Type: protocol.Clipboard, Src: client.RemoteID})
@@ -221,7 +187,7 @@ func TestLargeImagesUseFileChannelAndSameSizeChangesAreDistinct(t *testing.T) {
 // Windows can announce a large copy after it has already moved the cursor. That
 // beat must be requested at once, not left waiting for the next crossing.
 func TestClipboardBeatJustAfterActivationIsRequested(t *testing.T) {
-	client, server := controlPair(t)
+	client, server := testpeer.ControlPair(t)
 	m := NewManager(client, "")
 
 	m.HandleActivation()
@@ -240,7 +206,7 @@ func TestClipboardBeatJustAfterActivationIsRequested(t *testing.T) {
 }
 
 func TestClipboardBeatLongAfterActivationWaits(t *testing.T) {
-	client, _ := controlPair(t)
+	client, _ := testpeer.ControlPair(t)
 	m := NewManager(client, "")
 	m.activatedAt = time.Now().Add(-lateBeatWindow)
 
