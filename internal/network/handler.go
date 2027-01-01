@@ -230,12 +230,20 @@ func (h *Handler) moveInbound(md protocol.MouseData) error {
 		// for (keeps absolute mirroring exact and drift-free at multiplier 1.0).
 		h.inX, h.inY = mdX, mdY
 	} else {
-		h.inX = clamp65535(h.inX + int32(float64(mdX-h.lastInX)*mult))
-		h.inY = clamp65535(h.inY + int32(float64(mdY-h.lastInY)*mult))
+		h.inX = scaledAxis(h.inX, h.lastInX, mdX, mult)
+		h.inY = scaledAxis(h.inY, h.lastInY, mdY, mult)
 	}
 	h.lastInX, h.lastInY = mdX, mdY
 	h.inSeeded = true
 	return h.Mouse.MoveTo(h.inX, h.inY)
+}
+
+func scaledAxis(pos, previous, reported int32, gain float64) int32 {
+	// A slower pointer still needs to reach the screen edge to reveal a dock.
+	if reported == 0 || reported == 65535 {
+		return reported
+	}
+	return clamp65535(pos + int32(float64(reported-previous)*gain))
 }
 
 // PowerToys encodes a signed pixel delta by adding 100000 to its magnitude.

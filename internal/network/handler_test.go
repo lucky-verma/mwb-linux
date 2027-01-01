@@ -347,6 +347,21 @@ func TestInboundMultiplier_ScalesDeltas(t *testing.T) {
 	}
 }
 
+func TestInboundMultiplierCanReachDock(t *testing.T) {
+	mock := &MockInputDevice{}
+	h := &Handler{Mouse: mock, InboundMultiplier: 0.5}
+	sendMove(h, 2000, 30000)
+	sendMove(h, 0, 30100)
+	if got := mock.MouseMoves[1]; got.X != 0 || got.Y != 30050 {
+		t.Fatalf("left edge = %+v, want (0, 30050)", got)
+	}
+	sendMove(h, 30000, 64000)
+	sendMove(h, 30100, 65535)
+	if got := mock.MouseMoves[3]; got.X != 30050 || got.Y != 65535 {
+		t.Fatalf("bottom edge = %+v, want (30050, 65535)", got)
+	}
+}
+
 func TestInboundMultiplier_JumpSnaps(t *testing.T) {
 	mock := &MockInputDevice{}
 	h := &Handler{Mouse: mock, Keyboard: mock, InboundMultiplier: 3.0}
