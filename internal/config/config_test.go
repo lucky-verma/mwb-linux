@@ -244,3 +244,19 @@ legacy_crypto = true
 		t.Error("legacy_crypto = true should select the pre-0.101 scheme")
 	}
 }
+
+func TestAuthenticatedStreamConfig(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	for _, legacy := range []string{"", "legacy_crypto = true"} {
+		if err := os.WriteFile(path, []byte("host = \"peer\"\nkey = \"test\"\nauthenticated_stream = true\n"+legacy), 0600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := Load(path)
+		if legacy == "" && (err != nil || !cfg.AuthenticatedStream) {
+			t.Fatalf("authenticated_stream not enabled: %v", err)
+		}
+		if legacy != "" && err == nil {
+			t.Fatal("accepted conflicting stream modes")
+		}
+	}
+}

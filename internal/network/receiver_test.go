@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"net"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lucky-verma/mwb-linux/internal/input"
 	"github.com/lucky-verma/mwb-linux/internal/protocol"
@@ -48,6 +50,28 @@ func receiveTestConn(t *testing.T, packets []*protocol.Packet, tail []byte, read
 		t.Fatal(err)
 	}
 	return &Conn{dec: dec, enc: enc, magic: magic}
+}
+
+func TestSendFailureEndsBlockedReceive(t *testing.T) {
+	local, peer := net.Pipe()
+	defer func() { _ = local.Close() }()
+	defer func() { _ = peer.Close() }()
+	r, w := io.Pipe()
+	_ = r.Close()
+	conn := &Conn{raw: local, dec: local, enc: w}
+	done := make(chan error, 1)
+	go func() { done <- ReceiveLoop(conn, &Handler{}) }()
+	if err := conn.SendPacket(&protocol.Packet{Type: protocol.Mouse}); !errors.Is(err, io.ErrClosedPipe) {
+		t.Fatalf("send error = %v", err)
+	}
+	select {
+	case err := <-done:
+		if !errors.Is(err, io.ErrClosedPipe) {
+			t.Fatalf("receive error = %v, want closed pipe", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("failed send left receive loop blocked, preventing capture shutdown")
+	}
 }
 
 func TestReceiveLoopReleasesInput(t *testing.T) {

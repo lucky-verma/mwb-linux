@@ -8,6 +8,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/lucky-verma/mwb-linux/internal/input"
 )
 
 type blockingPointer struct {
@@ -305,6 +307,19 @@ func TestCanSwitchGate_RequiresMoveAwayFromEdge(t *testing.T) {
 
 	if !armed {
 		t.Error("canSwitch should arm when cursor moves 100px away from edge")
+	}
+}
+
+func TestEmergencyReturnDuringSwitch(t *testing.T) {
+	c, grabbed := newFakeIsolated(t, 2)
+	c.applyIsolation()
+	c.switchSent = time.Now()
+	c.handleEvent(inputEvent{Type: evKey, Code: input.KEY_LEFTCTRL, Value: 1})
+	c.handleEvent(inputEvent{Type: evKey, Code: input.KEY_RIGHTALT, Value: 1})
+	c.handleEvent(inputEvent{Type: evKey, Code: input.KEY_LEFTCTRL, Value: 2})
+	c.handleEvent(inputEvent{Type: evKey, Code: input.KEY_RIGHT, Value: 1})
+	if !c.IsActive() || grabbed() != 0 || c.canSwitch {
+		t.Fatal("emergency return must release both devices even during the switch grace period")
 	}
 }
 

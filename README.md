@@ -26,16 +26,9 @@
 
 ## What is this?
 
-MWB Linux is a native Linux client that connects to **Microsoft PowerToys Mouse Without Borders** on Windows. Move your mouse to the edge of the screen, and it seamlessly jumps to the other machine — along with your keyboard and clipboard.
+MWB Linux connects your Linux desktop to **Mouse Without Borders** in Microsoft PowerToys.
 
-```mermaid
-flowchart LR
-    A["🐧 <b>Linux PC</b><br/>Mouse · Keyboard"] <-->|" 🖱️ Mouse · ⌨️ Keyboard · 📋 Clipboard "| B["🪟 <b>Windows PC</b><br/>Mouse · Keyboard"]
-```
-
-> Move your mouse to the screen edge — the cursor seamlessly jumps to the other machine.
-
-No extra software needed on Windows beyond PowerToys, which bundles Mouse Without Borders.
+Run `mwb` to control Linux with your Windows mouse and keyboard. Move the pointer across the shared screen edge to switch desktops. With `mwb -bidi`, you can also control Windows from Linux.
 
 ## Features
 
@@ -44,7 +37,7 @@ No extra software needed on Windows beyond PowerToys, which bundles Mouse Withou
 - **Clipboard sync** — Copy text or images on one machine, paste on the other
 - **Keyboard forwarding** — Type on your Linux keyboard, text appears on Windows
 - **Full mouse support** — Scroll wheel, horizontal scroll, and side buttons (back/forward)
-- **Encrypted** — AES-256-CBC encryption with PBKDF2 key derivation
+- **Encrypted** — AES-256-GCM for PowerToys 0.103 or AES-256-CBC for earlier versions
 - **Device isolation** — When controlling Windows, your Linux cursor doesn't move
 - **Dual-mode connection** — Acts as both server and client for fast reconnection
 - **Zero config on Windows** — Works with existing PowerToys MWB setup
@@ -62,9 +55,26 @@ No extra software needed on Windows beyond PowerToys, which bundles Mouse Withou
 
 ## Installation
 
-**PowerToys compatibility:** v0.6.3 defaults to PowerToys 0.101 or newer.
-If Windows runs PowerToys 0.100.2 or older, add `legacy_crypto = true` to
-`~/.config/mwb/config.toml` before upgrading. Keep your existing security key.
+### PowerToys compatibility
+
+Use **Mouse Without Borders in PowerToys** on Windows. The standalone
+[classic app is unsupported](https://github.com/lucky-verma/mwb-linux/issues/51).
+`legacy_crypto` is for older PowerToys releases only.
+
+For [PowerToys 0.103.3551](https://github.com/microsoft/PowerToys/releases/tag/v0.103.3551)
+and [0.103.3622](https://github.com/microsoft/PowerToys/releases/tag/v0.103.3622),
+add this line to `~/.config/mwb/config.toml` and restart mwb.
+
+```toml
+authenticated_stream = true
+```
+
+Keep your pairing key and remove `legacy_crypto` if you set it. Use a build
+with [#78](https://github.com/lucky-verma/mwb-linux/pull/78). Version 0.6.5
+ignores `authenticated_stream`.
+
+For PowerToys 0.101 and 0.102, leave both options off. For 0.100.2 or older,
+set only `legacy_crypto = true`.
 
 ### One-Line Install (Ubuntu/Debian)
 
@@ -214,7 +224,7 @@ In PowerToys MWB, enter the security key and device name to connect.
 MWB Linux implements the full Mouse Without Borders protocol:
 
 1. **Dual-mode connection** — Listens on port 15101 AND connects outbound (first one wins)
-2. **Handshake** — AES-256-CBC encrypted challenge-response with PBKDF2-SHA512 key derivation
+2. **Handshake** — The two machines confirm the pairing key and exchange their names and IDs
 3. **Heartbeats** — Proactive keepalive every 5s prevents Windows from dropping the connection
 4. **Edge detection** — 10ms cursor polling detects screen edges, instant switching with bounce prevention
 5. **Input forwarding** — Mouse (absolute coords) and keyboard (VK codes) sent as MWB packets
@@ -249,10 +259,10 @@ and machines you trust.
 - **No sudo.** Run as your normal user (in the `input` group); `sudo mwb` can
   attach to the wrong session and is unnecessary.
 
-For compatibility, the transport uses the original MWB AES-256-CBC protocol
-rather than a modern authenticated-encryption protocol. Treat the peer-IP check
-as an additional network boundary, not as a replacement for the shared key, and
-keep the client on a trusted network segment.
+`authenticated_stream = true` uses AES-256-GCM to authenticate each record.
+If authentication fails, mwb closes the connection. It never retries with an
+older protocol. The default and legacy modes use AES-256-CBC and lack this
+record authentication.
 
 ## Configuration
 
@@ -273,6 +283,7 @@ keep the client on a trusted network segment.
 | `file_transfer` | true | Enable the MWB file copy channel. Keep `clipboard = true`: clipboard events trigger transfers in both directions |
 | `file_dir` | — | Deprecated and ignored. Windows files use hidden clipboard backing storage under `$XDG_CACHE_HOME/mwb/clipboard` and a native GNOME/generic file selection, then appear in a visible folder only on paste |
 | `max_file_size` | 104857600 | Per-transfer cap in bytes. The default matches MWB's own 100 MB limit; a stock Windows peer neither sends nor accepts more |
+| `authenticated_stream` | false | Use the authenticated control and clipboard connections introduced in PowerToys 0.103.3551 |
 | `legacy_crypto` | false | Use the stream encryption PowerToys used before 0.101 (fixed salt and IV, 50,000 PBKDF2 iterations). Only needed for a Windows peer pinned to an older PowerToys |
 | `keyboard_layout` | auto | Windows-to-Linux keyboard mapping (inbound and, in bidirectional mode, outbound). `auto` detects the local Linux layout when possible; supported profiles include `us`, `de`, `fr`, `be`, `es`, `it`, `gb`, `pt`, `br`/`abnt`/`abnt2`, `no`/`dk`/`se`/`fi`, `ch`, and `nl` |
 
@@ -306,7 +317,8 @@ keep the client on a trusted network segment.
 ### Windows Side Requirements
 
 - **PowerToys** installed with Mouse Without Borders enabled
-- **"Move mouse relatively"** set to **OFF** (required for bidirectional mode)
+- Start with **"Move mouse relatively"** set to **OFF**. If you turn it on,
+  set `-edge` to the side of Linux that faces Windows, even in receive-only mode.
 - **"Share clipboard"** set to **ON** (for clipboard sync)
 - **"Block screen saver on other machines"** set to **ON** (recommended, keeps connection alive)
 - Security key shared with Linux client
@@ -361,16 +373,33 @@ systemctl --user restart mwb
 - Verify the IP address in config.toml
 - Ensure PowerToys MWB is enabled on Windows
 
+### "Connection reset by peer" or a timeout
+
+If mwb 0.6.5 logs `read IV block` after a PowerToys update, check the
+Windows version first. If the Mouse Without Borders log on Windows says
+`UnsupportedProtocolVersionException`, the two clients disagree on the
+protocol version. See [PowerToys compatibility](#powertoys-compatibility).
+
 ### "magic mismatch" in the log
 
 Both sides must use the same security key and the same stream encryption.
 Copy the key from PowerToys again. If Windows runs PowerToys 0.100.2 or older,
-set `legacy_crypto = true` in `config.toml`; on PowerToys 0.101 or newer, remove
-it.
+set `legacy_crypto = true` in `config.toml`. On 0.101 or 0.102, remove it.
 
-### Cursor bounces back immediately
+### Windows connects but its mouse jumps to a corner
 
-Set "Move mouse relatively" to OFF in PowerToys MWB settings.
+Turn off **Move mouse relatively** in PowerToys and try again with
+`mwb -debug`. Leave off `-bidi` while checking the Windows mouse so Linux
+keeps its own keyboard and mouse. With relative movement enabled, this
+build logs `PowerToys relative mouse movement detected` on the first move.
+If Windows is on the left of Linux, use `-edge left`. Use `-edge right` for
+the opposite layout. Move into the Linux desktop before crossing back.
+
+### Linux input stays on Windows
+
+Press **Ctrl+Alt+Right Arrow** on the Linux keyboard to take control back,
+even if Windows has stopped responding. While the keyboard is captured,
+Ctrl+C can go to Windows instead of the Linux terminal.
 
 ### Cursor returns from the far edge of the other laptop
 

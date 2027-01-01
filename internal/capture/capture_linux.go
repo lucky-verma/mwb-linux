@@ -846,14 +846,28 @@ func parseEvent(buf []byte) inputEvent {
 }
 
 func (c *Capturer) handleEvent(ev inputEvent) {
-	if c.IsActive() {
-		return
-	}
-	// Suppress during switch grace period
 	c.mu.Lock()
+	// Multiple device monitors feed this chord. Track releases even while
+	// local, and never suppress emergency return during the switch grace period.
+	if ev.Type == evKey {
+		switch ev.Code {
+		case input.KEY_LEFTCTRL, input.KEY_RIGHTCTRL:
+			c.hotkeyCtrl = ev.Value != 0
+		case input.KEY_LEFTALT, input.KEY_RIGHTALT:
+			c.hotkeyAlt = ev.Value != 0
+		case input.KEY_RIGHT:
+			if !c.active && ev.Value == 1 && c.hotkeyCtrl && c.hotkeyAlt {
+				c.mu.Unlock()
+				slog.Info("emergency return to local input")
+				c.SetActive(true)
+				return
+			}
+		}
+	}
+	active := c.active
 	grace := !c.switchSent.IsZero() && time.Since(c.switchSent) < 100*time.Millisecond
 	c.mu.Unlock()
-	if grace {
+	if active || grace {
 		return
 	}
 
@@ -979,23 +993,6 @@ func (c *Capturer) handleRel(ev inputEvent) {
 }
 
 func (c *Capturer) handleKey(ev inputEvent) {
-	// Track Ctrl+Alt for hotkey — guarded by c.mu via handleEvent → monitorDevice path.
-	// Left/right Ctrl (29, 97) and Left/right Alt (56, 100).
-	if ev.Code == 29 || ev.Code == 97 {
-		c.hotkeyCtrl = ev.Value == 1
-	}
-	if ev.Code == 56 || ev.Code == 100 {
-		c.hotkeyAlt = ev.Value == 1
-	}
-	// Ctrl+Alt+Right = force return to the local machine
-	if ev.Code == 106 && ev.Value == 1 && c.hotkeyCtrl && c.hotkeyAlt {
-		if !c.IsActive() {
-			slog.Info("hotkey Ctrl+Alt+Right: returning to local")
-			c.SetActive(true)
-			return
-		}
-	}
-
 	// Mouse buttons
 	if ev.Code >= 0x110 && ev.Code <= 0x112 {
 		if !c.IsActive() {

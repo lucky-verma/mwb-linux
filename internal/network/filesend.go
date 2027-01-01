@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"strings"
 	"time"
 
 	"github.com/lucky-verma/mwb-linux/internal/filetransfer"
@@ -44,7 +45,9 @@ type FileSender struct {
 	SecurityKey string
 	MachineName string // our name, as the peer should see it
 	MachineID   uint32 // the control connection's ID, echoed in the channel header
-	MaxSize     int64  // 0 selects MWB's own 100 MB cap
+	RemoteID    uint32
+	RemoteName  string
+	MaxSize     int64 // 0 selects MWB's own 100 MB cap
 	DialTimeout time.Duration
 }
 
@@ -79,6 +82,15 @@ func (fs FileSender) Send(paths []string) error {
 	// control-channel ByeBye packet, which is not part of this stream.
 	defer func() { _ = conn.raw.Close() }()
 
+	if conn.auth != nil && (conn.RemoteID != fs.RemoteID || !strings.EqualFold(conn.RemoteName, fs.RemoteName)) {
+		return fmt.Errorf("clipboard peer differs from control connection")
+	}
 	w := &idleWriter{conn: conn.raw, w: conn.enc, timeout: fileWriteIdleTimeout}
-	return filetransfer.Send(w, path, fs.MaxSize)
+	if err := filetransfer.Send(w, path, fs.MaxSize, conn.auth != nil); err != nil {
+		return err
+	}
+	if conn.auth != nil {
+		return conn.auth.CompleteWriting()
+	}
+	return nil
 }

@@ -14,8 +14,13 @@ After the encrypted streams are ready, both peers exchange a raw 64-byte
 clipboard channel header. The side sending data then writes:
 
 1. A 1024-byte UTF-16LE header padded with NUL bytes: `<size>*<name>`.
-2. Exactly `<size>` file bytes, padded to the protocol block boundary on the
-   encrypted stream.
+2. Exactly `<size>` file bytes. CBC streams pad the last block with zeros.
+
+With `authenticated_stream = true`, the receiver ends its side of the
+connection with an authenticated empty record after its clipboard header.
+The sender checks that record, sends the file without padding and ends with
+its own empty record. The receiver checks this final record before publishing
+the file or clipboard content.
 
 The raw channel header is not stamped like a control packet. Its machine name
 and source ID must match the active control connection or PowerToys rejects the

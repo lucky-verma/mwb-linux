@@ -232,7 +232,7 @@ func TestSecureStreamLegacyMode(t *testing.T) {
 			return
 		}
 		defer func() { _ = raw.Close() }()
-		_, err = newSecureStream(raw, securityKey, "windows", 5*time.Second)
+		_, err = newSecureStream(raw, endpoint{}, securityKey, "windows", 5*time.Second)
 		peerDone <- err
 	}()
 
@@ -242,7 +242,7 @@ func TestSecureStreamLegacyMode(t *testing.T) {
 	}
 	defer func() { _ = raw.Close() }()
 
-	if _, err := newSecureStream(raw, securityKey, "linux", 5*time.Second); err != nil {
+	if _, err := newSecureStream(raw, endpoint{}, securityKey, "linux", 5*time.Second); err != nil {
 		t.Fatalf("client secure stream in legacy mode: %v", err)
 	}
 	if err := <-peerDone; err != nil {
@@ -269,7 +269,7 @@ func TestSecureStreamCurrentMode(t *testing.T) {
 			return
 		}
 		defer func() { _ = raw.Close() }()
-		_, err = newSecureStream(raw, securityKey, "windows", 5*time.Second)
+		_, err = newSecureStream(raw, endpoint{}, securityKey, "windows", 5*time.Second)
 		peerDone <- err
 	}()
 
@@ -279,7 +279,7 @@ func TestSecureStreamCurrentMode(t *testing.T) {
 	}
 	defer func() { _ = raw.Close() }()
 
-	if _, err := newSecureStream(raw, securityKey, "linux", 5*time.Second); err != nil {
+	if _, err := newSecureStream(raw, endpoint{}, securityKey, "linux", 5*time.Second); err != nil {
 		t.Fatalf("client secure stream: %v", err)
 	}
 	if err := <-peerDone; err != nil {
@@ -309,7 +309,7 @@ func TestSchemeMismatchIsMagicMismatch(t *testing.T) {
 			},
 		},
 		{
-			name:     "legacy_crypto Linux, PowerToys 0.101 or newer",
+			name:     "legacy_crypto Linux, PowerToys 0.101 or 0.102",
 			linuxOld: true,
 			peerStream: func(w io.Writer) (*protocol.EncryptWriter, error) {
 				return protocol.NewEncryptWriterWithHeader(w, securityKey)
@@ -364,7 +364,7 @@ func TestSchemeMismatchIsMagicMismatch(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			c, err := newSecureStream(raw, securityKey, "linux", 5*time.Second)
+			c, err := newSecureStream(raw, endpoint{}, securityKey, "linux", 5*time.Second)
 			if err != nil {
 				_ = raw.Close()
 				t.Fatalf("secure stream setup: %v", err)
@@ -391,7 +391,7 @@ func TestMagicMismatchHintNamesTheFix(t *testing.T) {
 		}
 	}
 	legacy := magicMismatchHint(true)
-	for _, want := range []string{"key", "legacy_crypto", "0.101"} {
+	for _, want := range []string{"key", "legacy_crypto", "0.101 or 0.102"} {
 		if !strings.Contains(legacy, want) {
 			t.Errorf("legacy-mode hint %q does not mention %q", legacy, want)
 		}

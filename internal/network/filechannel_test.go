@@ -26,8 +26,8 @@ func freePort(t *testing.T) int {
 	return port
 }
 
-func staticMachineID(id uint32) func() uint32 {
-	return func() uint32 { return id }
+func staticControl() *Conn {
+	return &Conn{MachineID: 77, RemoteID: 42, RemoteName: "sender"}
 }
 
 // The file channel uses the base/clipboard port. This drives the whole inbound
@@ -53,7 +53,7 @@ func TestFileChannel_EndToEnd(t *testing.T) {
 		gotPath = res.Path
 	}
 
-	if err := ListenFileChannel(port, testKey, "listener", "127.0.0.1", staticMachineID(77), onFile, stop); err != nil {
+	if err := ListenFileChannel(port, testKey, "listener", "127.0.0.1", staticControl, onFile, stop); err != nil {
 		t.Fatal(err)
 	}
 	defer close(stop)
@@ -69,7 +69,7 @@ func TestFileChannel_EndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DialFile: %v", err)
 	}
-	if err := filetransfer.Send(conn.Writer(), src, filetransfer.DefaultMaxSize); err != nil {
+	if err := filetransfer.Send(conn.Writer(), src, filetransfer.DefaultMaxSize, false); err != nil {
 		t.Fatalf("Send: %v", err)
 	}
 	_ = conn.raw.Close()

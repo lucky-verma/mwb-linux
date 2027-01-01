@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"time"
 
 	"github.com/lucky-verma/mwb-linux/internal/input"
@@ -48,10 +49,11 @@ type Handler struct {
 	ShouldReclaim func(requestX, requestY, targetID int32) bool
 	ActivatedAt   *time.Time // when cursor last arrived — skip mouse injection briefly
 
-	// InboundMultiplier scales Windows->Linux cursor movement. 1.0 = mirror
-	// Windows 1:1 (the default). Inbound is absolute, so this applies a constant
-	// gain to per-packet deltas rather than a true acceleration curve.
-	InboundMultiplier float64
+	// Relative motion uses the entire desktop, including monitors away from the edge.
+	InboundMultiplier           float64
+	DesktopWidth, DesktopHeight int32
+	RemoteEdge                  string
+	OnReturn                    func(x, y int32) error
 	// KeyboardLayout selects the inbound Windows VK -> Linux evdev mapping.
 	KeyboardLayout  string
 	pendingCtrl     bool
@@ -63,6 +65,8 @@ type Handler struct {
 	inX, inY         int32 // current injected absolute position (0-65535)
 	lastInX, lastInY int32 // last absolute position reported by the remote
 	inSeeded         bool  // false until the first inbound move seeds the tracker
+	canReturn        bool  // moved inward since entry
+	relativeSeen     bool
 }
 
 // HandlePacket dispatches a packet to the appropriate handler.
@@ -86,6 +90,7 @@ func (h *Handler) HandlePacket(pkt *protocol.Packet) {
 		now := time.Now()
 		h.ActivatedAt = &now
 		h.inSeeded = false // reseed inbound tracker so the entry move snaps, not scales
+		h.canReturn = false
 		if h.OnBecameActive != nil {
 			h.OnBecameActive()
 		}
@@ -130,33 +135,33 @@ func (h *Handler) handleMouse(pkt *protocol.Packet) {
 	var err error
 	switch int(md.DwFlags) {
 	case protocol.WM_MOUSEMOVE:
-		err = h.moveInbound(md.X, md.Y)
+		err = h.moveInbound(md)
 	case protocol.WM_LBUTTONDOWN:
-		if err = h.moveInbound(md.X, md.Y); err == nil {
+		if err = h.moveInbound(md); err == nil {
 			err = h.buttonDown(input.BTN_LEFT)
 		}
 	case protocol.WM_LBUTTONUP:
-		if err = h.moveInbound(md.X, md.Y); err == nil {
+		if err = h.moveInbound(md); err == nil {
 			err = h.buttonUp(input.BTN_LEFT)
 		}
 	case protocol.WM_RBUTTONDOWN:
-		if err = h.moveInbound(md.X, md.Y); err == nil {
+		if err = h.moveInbound(md); err == nil {
 			err = h.buttonDown(input.BTN_RIGHT)
 		}
 	case protocol.WM_RBUTTONUP:
-		if err = h.moveInbound(md.X, md.Y); err == nil {
+		if err = h.moveInbound(md); err == nil {
 			err = h.buttonUp(input.BTN_RIGHT)
 		}
 	case protocol.WM_MBUTTONDOWN:
-		if err = h.moveInbound(md.X, md.Y); err == nil {
+		if err = h.moveInbound(md); err == nil {
 			err = h.buttonDown(input.BTN_MIDDLE)
 		}
 	case protocol.WM_MBUTTONUP:
-		if err = h.moveInbound(md.X, md.Y); err == nil {
+		if err = h.moveInbound(md); err == nil {
 			err = h.buttonUp(input.BTN_MIDDLE)
 		}
 	case protocol.WM_XBUTTONDOWN:
-		if err = h.moveInbound(md.X, md.Y); err == nil {
+		if err = h.moveInbound(md); err == nil {
 			// WheelDelta holds which X-button: 1=XBUTTON1 (BTN_SIDE), 2=XBUTTON2 (BTN_EXTRA)
 			btn := uint16(input.BTN_SIDE)
 			if md.WheelDelta == 2 {
@@ -165,7 +170,7 @@ func (h *Handler) handleMouse(pkt *protocol.Packet) {
 			err = h.buttonDown(btn)
 		}
 	case protocol.WM_XBUTTONUP:
-		if err = h.moveInbound(md.X, md.Y); err == nil {
+		if err = h.moveInbound(md); err == nil {
 			btn := uint16(input.BTN_SIDE)
 			if md.WheelDelta == 2 {
 				btn = input.BTN_EXTRA
@@ -203,14 +208,20 @@ func (h *Handler) handleMouse(pkt *protocol.Packet) {
 // the cursor flying.
 const inboundJumpThreshold = 4096
 
-// moveInbound injects an inbound (Windows->Linux) absolute cursor update,
-// applying InboundMultiplier as a constant gain. With multiplier 1.0 it tracks
-// the remote position exactly (identical to a 1:1 mirror).
-func (h *Handler) moveInbound(mdX, mdY int32) error {
+func (h *Handler) moveInbound(md protocol.MouseData) error {
+	mdX, mdY := md.X, md.Y
 	mult := h.InboundMultiplier
 	if mult <= 0 {
 		mult = 1.0
 	}
+	if abs32(mdX) >= protocol.MoveMouseRelative && abs32(mdY) >= protocol.MoveMouseRelative {
+		// PowerToys also tags button events. Click at the last position.
+		if md.DwFlags != protocol.WM_MOUSEMOVE {
+			return nil
+		}
+		return h.moveRelative(mdX, mdY, mult)
+	}
+	mdX, mdY = clamp65535(mdX), clamp65535(mdY)
 	jump := !h.inSeeded ||
 		abs32(mdX-h.lastInX) > inboundJumpThreshold ||
 		abs32(mdY-h.lastInY) > inboundJumpThreshold
@@ -219,12 +230,76 @@ func (h *Handler) moveInbound(mdX, mdY int32) error {
 		// for (keeps absolute mirroring exact and drift-free at multiplier 1.0).
 		h.inX, h.inY = mdX, mdY
 	} else {
-		h.inX = clamp65535(h.inX + int32(float64(mdX-h.lastInX)*mult))
-		h.inY = clamp65535(h.inY + int32(float64(mdY-h.lastInY)*mult))
+		h.inX = scaledAxis(h.inX, h.lastInX, mdX, mult)
+		h.inY = scaledAxis(h.inY, h.lastInY, mdY, mult)
 	}
 	h.lastInX, h.lastInY = mdX, mdY
 	h.inSeeded = true
 	return h.Mouse.MoveTo(h.inX, h.inY)
+}
+
+func scaledAxis(pos, previous, reported int32, gain float64) int32 {
+	// A slower pointer still needs to reach the screen edge to reveal a dock.
+	if reported == 0 || reported == 65535 {
+		return reported
+	}
+	return clamp65535(pos + int32(float64(reported-previous)*gain))
+}
+
+// PowerToys encodes a signed pixel delta by adding 100000 to its magnitude.
+func relativePosition(pos, wire, pixels int32, gain float64) int32 {
+	delta := abs32(wire) - protocol.MoveMouseRelative
+	if wire < 0 {
+		delta = -delta
+	}
+	step := math.Round(float64(delta) * gain * 65535 / float64(pixels))
+	return int32(max(0, min(65535, float64(pos)+step)))
+}
+
+func (h *Handler) moveRelative(x, y int32, gain float64) error {
+	if h.DesktopWidth <= 0 || h.DesktopHeight <= 0 {
+		return errors.New("missing local desktop size for relative motion")
+	}
+	if !h.relativeSeen {
+		slog.Debug("PowerToys relative mouse movement detected", "edge", h.RemoteEdge)
+		h.relativeSeen = true
+	}
+	if !h.inSeeded {
+		h.inX, h.inY = 32768, 32768
+		h.inSeeded = true
+	}
+	h.inX = relativePosition(h.inX, x, h.DesktopWidth, gain)
+	h.inY = relativePosition(h.inY, y, h.DesktopHeight, gain)
+	h.lastInX, h.lastInY = h.inX, h.inY
+
+	// In relative mode Windows waits for the controlled machine to request
+	// the return. Keep the injected pointer clear of our own -bidi trigger.
+	distance := h.inX
+	if h.RemoteEdge == "right" {
+		distance = 65535 - h.inX
+	}
+	const rearmPixels, clearancePixels = 20, 3
+	if distance > rearmPixels*65535/h.DesktopWidth {
+		h.canReturn = true
+	}
+	if h.OnReturn != nil && h.canReturn && distance == 0 {
+		h.canReturn = false
+		// Land a few pixels inside Windows so it won't switch straight back.
+		const inset = 128
+		if h.RemoteEdge == "right" {
+			return h.OnReturn(inset, h.inY)
+		}
+		return h.OnReturn(65535-inset, h.inY)
+	}
+	xPos := h.inX
+	clearance := clearancePixels * 65535 / h.DesktopWidth
+	switch h.RemoteEdge {
+	case "left":
+		xPos = max(xPos, clearance)
+	case "right":
+		xPos = min(xPos, 65535-clearance)
+	}
+	return h.Mouse.MoveTo(xPos, h.inY)
 }
 
 func abs32(v int32) int32 {
@@ -320,6 +395,7 @@ func (h *Handler) ResetInput() error {
 	h.suppressCtrlUp = false
 	h.ActivatedAt = nil
 	h.inSeeded = false
+	h.canReturn = false
 
 	var err error
 	for code := range h.heldKeys {

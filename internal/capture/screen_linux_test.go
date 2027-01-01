@@ -16,6 +16,9 @@ HDMI-0 connected (normal left inverted right x axis y axis)
 
 func TestEdgeScreen(t *testing.T) {
 	offset := parseMonitors(offsetLayout)
+	if got := desktopBounds(offset); got != (ScreenInfo{Width: 4000, Height: 2560}) {
+		t.Fatalf("full desktop bounds = %+v", got)
+	}
 	if len(offset) != 2 {
 		t.Fatalf("parsed %d monitors, want the 2 active ones", len(offset))
 	}

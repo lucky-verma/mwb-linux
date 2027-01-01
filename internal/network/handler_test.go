@@ -248,6 +248,80 @@ func sendMove(h *Handler, x, y int32) {
 	h.HandlePacket(p)
 }
 
+func TestRelativeMouseNeverInjectsMarkers(t *testing.T) {
+	mock := &MockInputDevice{}
+	h := &Handler{Mouse: mock, DesktopWidth: 1920, DesktopHeight: 1080}
+	sendMove(h, 30000, 40000)
+	sendMove(h, -100010, 100005)
+	last := mock.MouseMoves[len(mock.MouseMoves)-1]
+	if last.X != 29659 || last.Y != 40303 {
+		t.Fatalf("relative move landed at %+v", last)
+	}
+	for _, flag := range []int32{protocol.WM_LBUTTONDOWN, protocol.WM_LBUTTONUP} {
+		p := mouseButtonPacket(flag, 0)
+		p.Mouse.X, p.Mouse.Y = 100000, 100000
+		h.HandlePacket(p)
+	}
+	if len(mock.MouseMoves) != 2 || len(mock.ButtonDowns) != 1 || len(mock.ButtonUps) != 1 {
+		t.Fatalf("relative click must stay at the current pointer: %+v", mock)
+	}
+}
+
+func TestRelativeReturnUsesOnlySharedEdge(t *testing.T) {
+	for _, edge := range []string{"left", "right"} {
+		t.Run(edge, func(t *testing.T) {
+			mock := &MockInputDevice{}
+			h := &Handler{Mouse: mock, DesktopWidth: 4000, DesktopHeight: 2560, RemoteEdge: edge}
+			var returns []int32
+			h.OnReturn = func(x, y int32) error {
+				if y != 32768 {
+					t.Errorf("height changed to %d", y)
+				}
+				returns = append(returns, x)
+				return nil
+			}
+			toward, entry := int32(-104000), int32(32)
+			if edge == "right" {
+				toward, entry = -toward, 65535-entry
+			}
+			h.HandlePacket(&protocol.Packet{Type: protocol.MachineSwitched})
+			sendMove(h, entry, 32768)
+			sendMove(h, toward, 100000) // entry jitter must not bounce
+			sendMove(h, 100000, 100010)
+			if got := mock.MouseMoves[len(mock.MouseMoves)-1]; got.Y <= 32768 || got.X <= 0 || got.X >= 65535 {
+				t.Fatalf("motion alongside the shared edge = %+v", got)
+			}
+			sendMove(h, 100000, -100010)
+			sendMove(h, -toward, 100000) // far edge
+			if len(returns) != 0 {
+				t.Fatalf("premature return: %v", returns)
+			}
+			sendMove(h, toward, 100000)
+			sendMove(h, toward, 100000)
+			if len(returns) != 1 || returns[0] <= 0 || returns[0] >= 65535 || (returns[0] > 32768) != (edge == "left") {
+				t.Fatalf("expected one return inside the Windows edge, got %v", returns)
+			}
+		})
+	}
+}
+
+func TestRelativeMoveAfterDisconnectUsesFreshPosition(t *testing.T) {
+	mock := &MockInputDevice{}
+	h := &Handler{Mouse: mock, DesktopWidth: 4000, DesktopHeight: 2560, InboundMultiplier: 2}
+	sendMove(h, 64000, 1000)
+	if err := h.ResetInput(); err != nil {
+		t.Fatal(err)
+	}
+	sendMove(h, 100010, -100010)
+	if got := mock.MouseMoves[1]; got.X != 33096 || got.Y != 32256 {
+		t.Fatalf("relative move without an entry packet = %+v", got)
+	}
+	sendMove(h, -12, 65570)
+	if got := mock.MouseMoves[2]; got.X != 0 || got.Y != 65535 {
+		t.Fatalf("out-of-bounds absolute position = %+v", got)
+	}
+}
+
 func TestInboundMultiplier_DefaultMirrors(t *testing.T) {
 	mock := &MockInputDevice{}
 	h := &Handler{Mouse: mock, Keyboard: mock} // unset -> treated as 1.0
@@ -270,6 +344,21 @@ func TestInboundMultiplier_ScalesDeltas(t *testing.T) {
 	last := mock.MouseMoves[len(mock.MouseMoves)-1]
 	if last.X != 10200 || last.Y != 10160 {
 		t.Errorf("scaled move = (%d,%d), want (10200,10160)", last.X, last.Y)
+	}
+}
+
+func TestInboundMultiplierCanReachDock(t *testing.T) {
+	mock := &MockInputDevice{}
+	h := &Handler{Mouse: mock, InboundMultiplier: 0.5}
+	sendMove(h, 2000, 30000)
+	sendMove(h, 0, 30100)
+	if got := mock.MouseMoves[1]; got.X != 0 || got.Y != 30050 {
+		t.Fatalf("left edge = %+v, want (0, 30050)", got)
+	}
+	sendMove(h, 30000, 64000)
+	sendMove(h, 30100, 65535)
+	if got := mock.MouseMoves[3]; got.X != 30050 || got.Y != 65535 {
+		t.Fatalf("bottom edge = %+v, want (30050, 65535)", got)
 	}
 }
 

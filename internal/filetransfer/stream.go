@@ -143,7 +143,7 @@ func Sendable(path string, maxSize int64) (int64, error) {
 // The size is re-read here rather than taken from the caller: an early
 // Sendable check is a gate, not a guarantee, and the file may have changed
 // between the two.
-func Send(w io.Writer, path string, maxSize int64) error {
+func Send(w io.Writer, path string, maxSize int64, authenticated bool) error {
 	size, err := Sendable(path, maxSize)
 	if err != nil {
 		return err
@@ -166,7 +166,12 @@ func Send(w io.Writer, path string, maxSize int64) error {
 
 	// Bound the copy by the size already announced. A file growing mid-transfer
 	// must not desynchronise the peer, which stops reading at the declared size.
-	sent, err := writeAligned(w, f, size)
+	var sent int64
+	if authenticated {
+		sent, err = io.CopyN(w, f, size)
+	} else {
+		sent, err = writeAligned(w, f, size)
+	}
 	if err != nil {
 		return fmt.Errorf("send body: %w", err)
 	}
