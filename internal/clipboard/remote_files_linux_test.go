@@ -62,8 +62,9 @@ func TestHandleFileChannelStagesUntilPaste(t *testing.T) {
 	}
 }
 
-func TestHandleFileChannelLargeImageUsesWaylandClipboard(t *testing.T) {
-	imageData := image.NewNRGBA(image.Rect(0, 0, 1024, 512))
+func largePNG(t *testing.T, width, height int) []byte {
+	t.Helper()
+	imageData := image.NewNRGBA(image.Rect(0, 0, width, height))
 	if _, err := rand.Read(imageData.Pix); err != nil {
 		t.Fatal(err)
 	}
@@ -74,13 +75,17 @@ func TestHandleFileChannelLargeImageUsesWaylandClipboard(t *testing.T) {
 	if encoded.Len() <= maxInlineSize {
 		t.Fatalf("test image is %d bytes, want more than the inline limit", encoded.Len())
 	}
+	return encoded.Bytes()
+}
 
+func TestHandleFileChannelLargeImageUsesWaylandClipboard(t *testing.T) {
+	data := largePNG(t, 1024, 512)
 	commands := &fakeClipboardCommands{}
 	m := &Manager{
 		backend:   testWaylandBackend(commands, "Hyprland"),
 		stageRoot: filepath.Join(t.TempDir(), "clipboard"),
 	}
-	res, err := m.HandleFileChannel(bytes.NewReader(fileChannelPayload(t, "image", encoded.Bytes())), 0)
+	res, err := m.HandleFileChannel(bytes.NewReader(fileChannelPayload(t, "image", data)), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +93,7 @@ func TestHandleFileChannelLargeImageUsesWaylandClipboard(t *testing.T) {
 		t.Fatalf("image result path=%q, Wayland writes=%d; want one in-memory clipboard write", res.Path, len(commands.inputs))
 	}
 	call := commands.inputs[0]
-	if call.name != "wl-copy" || len(call.args) != 2 || call.args[0] != "--type" || call.args[1] != "image/png" || !bytes.Equal(call.data, encoded.Bytes()) {
+	if call.name != "wl-copy" || len(call.args) != 2 || call.args[0] != "--type" || call.args[1] != "image/png" || !bytes.Equal(call.data, data) {
 		t.Fatalf("unexpected Wayland image write: command=%q args=%v bytes=%d", call.name, call.args, len(call.data))
 	}
 }

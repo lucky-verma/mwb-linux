@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/lucky-verma/mwb-linux/internal/filetransfer"
 )
 
 type clipboardInputCall struct {
@@ -253,6 +255,35 @@ func exerciseClipboardBackend(t *testing.T, backend clipboardBackend) {
 		t.Fatal(err)
 	}
 	waitForClipboard(t, func() bool { return bytes.Equal(backend.readImage(), imageData) })
+
+	t.Run("full-screen PNG", func(t *testing.T) {
+		data := largePNG(t, 1920, 1080)
+		if err := backend.writeImage(data, "image/png"); err != nil {
+			t.Fatal(err)
+		}
+		waitForClipboard(t, func() bool { return bytes.Equal(backend.readImage(), data) })
+		var wire bytes.Buffer
+		m := &Manager{backend: backend, stageRoot: t.TempDir()}
+		m.OnLargeImageCopy = func(png []byte) error {
+			return filetransfer.SendBytes(&wire, "image", png, 0)
+		}
+		m.sendClipboard()
+		if wire.Len() == 0 {
+			t.Fatal("full-screen image never reached the clipboard channel")
+		}
+		// Replace the selection so reading the original cannot pass the receive check.
+		if err := backend.writeText("previous clipboard"); err != nil {
+			t.Fatal(err)
+		}
+		waitForClipboard(t, func() bool { return backend.readText() == "previous clipboard" })
+		if _, err := m.HandleFileChannel(&wire, 0); err != nil {
+			t.Fatal(err)
+		}
+		waitForClipboard(t, func() bool { return bytes.Equal(backend.readImage(), data) })
+		if m.lastHash != imageHash(data) {
+			t.Fatal("received screenshot would be sent back on the next poll")
+		}
+	})
 
 	path := filepath.Join(t.TempDir(), "a file.txt")
 	if err := os.WriteFile(path, []byte("file body"), 0o600); err != nil {
