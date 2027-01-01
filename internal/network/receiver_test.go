@@ -65,7 +65,10 @@ func TestSendFailureEndsBlockedReceive(t *testing.T) {
 		t.Fatalf("send error = %v", err)
 	}
 	select {
-	case <-done:
+	case err := <-done:
+		if !errors.Is(err, io.ErrClosedPipe) {
+			t.Fatalf("receive error = %v, want closed pipe", err)
+		}
 	case <-time.After(time.Second):
 		t.Fatal("failed send left receive loop blocked, preventing capture shutdown")
 	}
