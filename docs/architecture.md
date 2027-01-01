@@ -47,6 +47,11 @@ each connection can therefore break routing or discard registration heartbeats.
 Closing a losing connection closes only its socket: it must not send `ByeBye`,
 which would announce that the machine itself has departed.
 
+On Linux, the control socket requests a 10-second TCP user timeout for
+unacknowledged data. An idle connection can stay open as long as the peer
+acknowledges traffic. A failed control write closes the socket to wake the
+receive loop and let capture release its devices.
+
 ## Encryption and handshake
 
 With `authenticated_stream = true`, mwb follows the
@@ -99,6 +104,13 @@ PowerToys sends mouse and keyboard packets over the control connection. MWB
 Linux maps Windows virtual-key codes to Linux evdev codes and writes events to
 its `mwb-mouse` and `mwb-keyboard` uinput devices.
 
+When [PowerToys sends relative movement](https://github.com/microsoft/PowerToys/blob/v0.103.3551/src/modules/MouseWithoutBorders/App/Core/Event.cs#L104-L116),
+both axis magnitudes include a 100000 offset. The handler converts the signed
+pixel deltas to absolute uinput coordinates using the full desktop dimensions.
+An entry position seeds the tracker, with the center as a fallback. Relative
+clicks use the current pointer position. After inward movement, crossing the
+configured edge sends `NextMachine` to Windows in either input mode.
+
 The packet handler tracks injected keys and mouse buttons. When the control
 receive loop exits or Windows sends `HideMouse` to move the cursor away, it
 releases held input and discards pending Ctrl/AltGr state. Virtual devices can
@@ -136,6 +148,9 @@ not additional configuration options.
 `EVIOCGRAB` is tied to each open file descriptor. The kernel releases it if the
 process exits or crashes, so input recovery does not depend on a cleanup
 command running successfully.
+
+Ctrl+Alt+Right Arrow restores local ownership without waiting for a packet.
+The capturer checks it before the switch grace period can discard events.
 
 ## Clipboard and files
 

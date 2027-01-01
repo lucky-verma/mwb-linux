@@ -3,27 +3,41 @@
 package capture
 
 import (
+	"context"
 	"log/slog"
 	"os/exec"
 	"regexp"
 	"strconv"
+	"time"
 )
 
 // xrandrMonitor matches an active output: "DP-4 connected primary 2560x1440+0+540".
 // The size is as displayed, so a rotated monitor needs no special case.
 var xrandrMonitor = regexp.MustCompile(`(?m)^\S+ connected (?:primary )?(\d+)x(\d+)\+(\d+)\+(\d+)`)
 
-// DetectEdgeScreen returns the part of the desktop that borders the remote
-// machine: the monitors touching the given side.
-func DetectEdgeScreen(edge string) ScreenInfo {
-	out, err := exec.Command("xrandr", "--current").Output()
+// DetectScreens returns the shared edge and the full desktop used by uinput.
+func DetectScreens(edge string) (ScreenInfo, ScreenInfo) {
+	DetectDisplay() // xrandr also needs DISPLAY when clipboard sharing is off.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "xrandr", "--current").Output()
 	if err == nil {
-		if screen, ok := edgeScreen(parseMonitors(string(out)), edge); ok {
-			return screen
+		monitors := parseMonitors(string(out))
+		if screen, ok := edgeScreen(monitors, edge); ok {
+			return screen, desktopBounds(monitors)
 		}
 	}
 	slog.Warn("could not read the monitor layout from xrandr, assuming 1920x1080", "err", err)
-	return ScreenInfo{Width: 1920, Height: 1080}
+	fallback := ScreenInfo{Width: 1920, Height: 1080}
+	return fallback, fallback
+}
+
+func desktopBounds(monitors []ScreenInfo) (screen ScreenInfo) {
+	for _, m := range monitors {
+		screen.Width = max(screen.Width, m.X+m.Width)
+		screen.Height = max(screen.Height, m.Y+m.Height)
+	}
+	return screen
 }
 
 func parseMonitors(xrandr string) []ScreenInfo {

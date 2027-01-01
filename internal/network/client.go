@@ -10,9 +10,11 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/lucky-verma/mwb-linux/internal/protocol"
@@ -263,6 +265,24 @@ func (c *Conn) finishControlSetup(machineName string, first *protocol.Packet) er
 	}
 	if err := c.raw.SetDeadline(time.Time{}); err != nil {
 		return fmt.Errorf("clear handshake deadline: %w", err)
+	}
+	if tc, ok := c.raw.(*net.TCPConn); ok && runtime.GOOS == "linux" {
+		// A dead link can leave writes queued for minutes while input is grabbed.
+		// Bound unacknowledged control traffic without timing out a quiet peer.
+		const tcpUserTimeout = 18 // Linux TCP_USER_TIMEOUT, in milliseconds
+		raw, err := tc.SyscallConn()
+		if err != nil {
+			return err
+		}
+		var sockErr error
+		if err := raw.Control(func(fd uintptr) {
+			sockErr = syscall.SetsockoptInt(int(fd), syscall.IPPROTO_TCP, tcpUserTimeout, 10000)
+		}); err != nil {
+			return err
+		}
+		if sockErr != nil {
+			slog.Warn("could not set TCP user timeout", "err", sockErr)
+		}
 	}
 
 	return nil
@@ -710,6 +730,10 @@ func (c *Conn) SendPacket(p *protocol.Packet) error {
 	defer c.sendMu.Unlock()
 	_ = c.raw.SetWriteDeadline(time.Now().Add(500 * time.Millisecond))
 	_, err := c.enc.Write(buf)
+	if err != nil {
+		// Wake ReceiveLoop so the session drops its input grabs immediately.
+		_ = c.Close()
+	}
 	return err
 }
 
@@ -782,6 +806,15 @@ func (c *Conn) RecvPacket() (*protocol.Packet, error) {
 	}
 
 	return protocol.UnmarshalPacket(buf)
+}
+
+// ReturnToPeer tells the Windows controller where to land after relative motion.
+func (c *Conn) ReturnToPeer(x, y int32) error {
+	return c.SendPacket(&protocol.Packet{
+		Type: protocol.NextMachine,
+		Src:  c.MachineID, Des: c.RemoteID,
+		Mouse: protocol.MouseData{X: x, Y: y, WheelDelta: int32(c.RemoteID)},
+	})
 }
 
 // Close closes this socket, not the machine's other authenticated connections.

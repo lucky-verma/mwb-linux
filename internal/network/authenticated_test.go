@@ -41,6 +41,14 @@ func TestAuthenticatedControl(t *testing.T) {
 		if client.RemoteName != "server" || server.RemoteName != "client" || client.RemoteID != server.MachineID || server.RemoteID != client.MachineID {
 			t.Fatal("incorrect peer identity")
 		}
+		if err := client.ReturnToPeer(128, 32000); err != nil {
+			t.Fatal(err)
+		}
+		back, err := server.RecvPacket()
+		if err != nil || back.Type != protocol.NextMachine || back.Src != client.MachineID || back.Des != server.MachineID ||
+			back.Mouse != (protocol.MouseData{X: 128, Y: 32000, WheelDelta: int32(server.MachineID)}) {
+			t.Fatalf("unexpected return request: %+v, %v", back, err)
+		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("no control connection")
 	}

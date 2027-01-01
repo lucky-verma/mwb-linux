@@ -277,10 +277,14 @@ func main() {
 				handler.OnBecameActive = clipMgr.HandleActivation
 			}
 
+			screen, desktop := capture.DetectScreens(*edgeSide)
+			handler.DesktopWidth, handler.DesktopHeight = desktop.Width, desktop.Height
+			handler.RemoteEdge = *edgeSide
+			handler.OnReturn = conn.ReturnToPeer
+
 			// Start bidirectional capture if enabled
 			var cap *capture.Capturer
 			if *bidirectional {
-				screen := capture.DetectEdgeScreen(*edgeSide)
 				slog.Info("screen detected", "width", screen.Width, "height", screen.Height, "x", screen.X, "y", screen.Y)
 
 				cap = capture.New(conn, screen, *edgeSide)

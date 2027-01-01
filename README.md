@@ -320,7 +320,8 @@ record authentication.
 ### Windows Side Requirements
 
 - **PowerToys** installed with Mouse Without Borders enabled
-- **"Move mouse relatively"** set to **OFF** (required for bidirectional mode)
+- Start with **"Move mouse relatively"** set to **OFF**. If you turn it on,
+  set `-edge` to the side of Linux that faces Windows, even in receive-only mode.
 - **"Share clipboard"** set to **ON** (for clipboard sync)
 - **"Block screen saver on other machines"** set to **ON** (recommended, keeps connection alive)
 - Security key shared with Linux client
@@ -387,9 +388,20 @@ Both sides must use the same security key and the same stream encryption.
 Copy the key from PowerToys again. If Windows runs PowerToys 0.100.2 or older,
 set `legacy_crypto = true` in `config.toml`. On 0.101 or 0.102, remove it.
 
-### Cursor bounces back immediately
+### Windows connects but its mouse jumps to a corner
 
-Set "Move mouse relatively" to OFF in PowerToys MWB settings.
+Turn off **Move mouse relatively** in PowerToys and try again with
+`mwb -debug`. Leave off `-bidi` while checking the Windows mouse so Linux
+keeps its own keyboard and mouse. With relative movement enabled, this
+build logs `PowerToys relative mouse movement detected` on the first move.
+If Windows is on the left of Linux, use `-edge left`. Use `-edge right` for
+the opposite layout. Move into the Linux desktop before crossing back.
+
+### Linux input stays on Windows
+
+Press **Ctrl+Alt+Right Arrow** on the Linux keyboard to take control back,
+even if Windows has stopped responding. While the keyboard is captured,
+Ctrl+C can go to Windows instead of the Linux terminal.
 
 ### Cursor returns from the far edge of the other laptop
 
