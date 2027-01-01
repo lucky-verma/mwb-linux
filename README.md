@@ -26,16 +26,9 @@
 
 ## What is this?
 
-MWB Linux is a native Linux client that connects to **Microsoft PowerToys Mouse Without Borders** on Windows. Move your mouse to the edge of the screen, and it seamlessly jumps to the other machine — along with your keyboard and clipboard.
+MWB Linux connects your Linux desktop to **Mouse Without Borders** in Microsoft PowerToys.
 
-```mermaid
-flowchart LR
-    A["🐧 <b>Linux PC</b><br/>Mouse · Keyboard"] <-->|" 🖱️ Mouse · ⌨️ Keyboard · 📋 Clipboard "| B["🪟 <b>Windows PC</b><br/>Mouse · Keyboard"]
-```
-
-> Move your mouse to the screen edge — the cursor seamlessly jumps to the other machine.
-
-No extra software needed on Windows beyond PowerToys, which bundles Mouse Without Borders.
+Run `mwb` to control Linux with your Windows mouse and keyboard. Move the pointer across the shared screen edge to switch desktops. With `mwb -bidi`, you can also control Windows from Linux.
 
 ## Features
 
@@ -62,9 +55,10 @@ No extra software needed on Windows beyond PowerToys, which bundles Mouse Withou
 
 ## Installation
 
-**PowerToys compatibility:** v0.6.3 defaults to PowerToys 0.101 or newer.
-If Windows runs PowerToys 0.100.2 or older, add `legacy_crypto = true` to
-`~/.config/mwb/config.toml` before upgrading. Keep your existing security key.
+**PowerToys compatibility** — This Wayland draft targets PowerToys 0.101 and
+0.102. For 0.100.2 or older, set `legacy_crypto = true` in
+`~/.config/mwb/config.toml`. PowerToys 0.103 needs the separate
+[authenticated stream changes](https://github.com/lucky-verma/mwb-linux/pull/78).
 
 ### One-Line Install (Ubuntu/Debian)
 
@@ -93,7 +87,8 @@ chmod +x mwb-linux-amd64
 sudo mv mwb-linux-amd64 /usr/local/bin/mwb
 
 # Install dependencies
-sudo apt install xdotool xclip
+sudo apt install xdotool xclip wl-clipboard
+# Arch Linux and CachyOS: sudo pacman -S xdotool xclip wl-clipboard xorg-xrandr
 
 # Setup permissions
 sudo bash -c 'modprobe uinput && echo uinput > /etc/modules-load.d/uinput.conf'
@@ -109,7 +104,8 @@ go install github.com/lucky-verma/mwb-linux/cmd/mwb@latest
 ```
 
 Puts `mwb` in `$(go env GOPATH)/bin`. You still need the system dependencies and
-permissions from [From Binary](#from-binary): `xdotool`/`xclip`, the `uinput`
+permissions from [From Binary](#from-binary): `xdotool`, `xclip`,
+`wl-clipboard`, the `uinput`
 module, the udev rule, and membership of the `input` group. This build reports
 `dev` for `mwb version`, since the release ldflags are not applied.
 
@@ -133,7 +129,7 @@ manually when you explicitly want Linux → Windows control.
 
 It does not set up system dependencies. If this is a fresh machine, run the
 dependency and permission steps from [From Binary](#from-binary) first
-(`xdotool`/`xclip`, the `uinput` module, the udev rule, and the
+(`xdotool`, `xclip`, `wl-clipboard`, the `uinput` module, the udev rule, and the
 `input` group).
 
 > **Note:** Log out and back in after installation for group changes to take effect.
@@ -275,6 +271,7 @@ keep the client on a trusted network segment.
 | `max_file_size` | 104857600 | Per-transfer cap in bytes. The default matches MWB's own 100 MB limit; a stock Windows peer neither sends nor accepts more |
 | `legacy_crypto` | false | Use the stream encryption PowerToys used before 0.101 (fixed salt and IV, 50,000 PBKDF2 iterations). Only needed for a Windows peer pinned to an older PowerToys |
 | `keyboard_layout` | auto | Windows-to-Linux keyboard mapping (inbound and, in bidirectional mode, outbound). `auto` detects the local Linux layout when possible; supported profiles include `us`, `de`, `fr`, `be`, `es`, `it`, `gb`, `pt`, `br`/`abnt`/`abnt2`, `no`/`dk`/`se`/`fi`, `ch`, and `nl` |
+| `capture_backend` | auto | Bidirectional capture backend: `auto`, `x11`, or `portal`. `portal` requires a source build with the experimental `wayland_portal` tag |
 
 > **Config file security:** `config.toml` stores the security key in plaintext.
 > The installer creates it with `0600` permissions (owner-only), and `mwb`
@@ -324,7 +321,16 @@ Run the setup permissions commands above, then log out and back in.
 
 ### Clipboard not syncing
 
-Ensure `xclip` is installed: `sudo apt install xclip`
+On native Wayland, ensure `wl-copy` and `wl-paste` are installed. Use
+`sudo apt install wl-clipboard` on Debian or Ubuntu, or
+`sudo pacman -S wl-clipboard` on Arch Linux or CachyOS. On X11, ensure `xclip`
+is installed.
+
+The startup log reports `backend=wayland` or `backend=x11`. Check it with:
+
+```bash
+journalctl --user -u mwb -b | grep 'clipboard sharing enabled'
+```
 
 If text and small images work but large screenshots or files never arrive from
 Windows, check the firewall on Linux. Windows opens a new connection to TCP port
@@ -365,8 +371,7 @@ systemctl --user restart mwb
 
 Both sides must use the same security key and the same stream encryption.
 Copy the key from PowerToys again. If Windows runs PowerToys 0.100.2 or older,
-set `legacy_crypto = true` in `config.toml`; on PowerToys 0.101 or newer, remove
-it.
+set `legacy_crypto = true` in `config.toml`. On 0.101 or 0.102, remove it.
 
 ### Cursor bounces back immediately
 
@@ -403,7 +408,11 @@ scripts/
 - **Keyboard on Windows lock screen** — Keyboard input may not work on the Windows lock screen (Winlogon desktop security restriction)
 - **Middle mouse button auto-scroll** — Middle-click auto-scroll (scroll lock mode) does not work in browsers; normal middle-click works
 - **First connection** — Initial handshake takes ~3-16s depending on Windows MWB state; subsequent reconnects are instant
-- **Bidirectional mode requires X11** — Edge detection queries the X11 server directly; `xdotool` is retained for the infrequent cursor recenter operation. (Device isolation itself is display-server agnostic: `EVIOCGRAB` works identically on X11, Wayland and the console.) Receive-only mode works on Wayland (XWayland session). Native Wayland bidirectional support requires compositor extensions and is not yet implemented.
+- **Native Wayland input is experimental:** Normal release builds keep the
+  existing X11/XWayland edge-capture path. A source build can enable the
+  compositor-managed InputCapture portal and libei path described below. It
+  still needs hands-on testing across KDE, GNOME, and Hyprland before it can be
+  included in a release. Native Wayland clipboard sync uses `wl-clipboard`.
 - **Keyboard layout metadata** — PowerToys MWB keyboard packets carry Windows virtual-key codes and flags, but not hardware scan codes or Unicode text. MWB Linux uses `keyboard_layout` profiles for common layouts; unsupported profiles fall back to the original US-compatible mapping. Fully zero-config global layout support requires sender-side scan code or Unicode metadata.
 - **File copy is one file at a time** — Matching MWB itself, folders and
   multi-file selections are not transferred; zip them first. The 100 MB default
@@ -429,6 +438,31 @@ make test     # Run tests
 make lint     # Run linter
 make check    # All of the above
 ```
+
+For the experimental native Wayland input backend, install the libei headers
+first (`libei-dev` on Debian or Ubuntu, `libei` on Arch Linux and CachyOS), then
+build and test it explicitly:
+
+```bash
+make build-wayland
+make test-wayland
+```
+
+On NixOS you can build in a temporary shell with
+`nix-shell -p go gnumake gcc pkg-config libei wl-clipboard`. Run
+`make build-wayland` inside that shell.
+
+Set `capture_backend = "portal"` in `~/.config/mwb/config.toml`. Stop any
+running mwb instance first. From your Wayland desktop, run
+`./mwb -bidi -edge right` if Windows is on your right. Use `left` otherwise.
+The compositor must provide the XDG InputCapture portal and may ask for
+permission.
+
+Look for `backend=portal/libei` in the capture log. This mode gets input
+from the compositor and leaves raw devices alone. The separate
+`backend=wayland` line only confirms clipboard access. If you see
+`backend=x11`, check the binary you started. `make install` rebuilds the
+default binary without portal support.
 
 ## Acknowledgments
 
