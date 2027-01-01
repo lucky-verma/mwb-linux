@@ -37,7 +37,11 @@ func DeriveKey(securityKey string) []byte {
 // Every caller passes a 32-byte key length, SHA-512 and a salt of at least
 // SaltSize bytes, so an error here is a programming error.
 func pbkdf2SHA512(password string, salt []byte, iter int) []byte {
-	key, err := pbkdf2.Key(sha512.New, password, salt, iter, aesKeySize)
+	return pbkdf2SHA512Len(password, salt, iter, aesKeySize)
+}
+
+func pbkdf2SHA512Len(password string, salt []byte, iter, keyLen int) []byte {
+	key, err := pbkdf2.Key(sha512.New, password, salt, iter, keyLen)
 	if err != nil {
 		panic("protocol: PBKDF2 rejected fixed parameters: " + err.Error())
 	}

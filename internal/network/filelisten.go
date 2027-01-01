@@ -3,6 +3,7 @@ package network
 
 import (
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"sync"
@@ -103,7 +104,7 @@ func ListenFileChannel(port int, securityKey, machineName, allowedHost string, a
 // serveFileChannel completes the handshake on one inbound file connection and
 // hands the positioned stream to the caller's handler.
 func serveFileChannel(raw net.Conn, securityKey, machineName string, activeMachineID func() uint32, onFile InboundFile) {
-	conn, err := newSecureStream(raw, securityKey, machineName, handshakeTimeout)
+	conn, err := newSecureStreamWithRole(raw, securityKey, machineName, handshakeTimeout, false, true)
 	if err != nil {
 		slog.Error("file channel stream setup failed", "remote", raw.RemoteAddr(), "err", err)
 		return
@@ -132,12 +133,32 @@ func serveFileChannel(raw net.Conn, securityKey, machineName string, activeMachi
 	// random identity created for this file socket is not in its machine pool;
 	// the header must reuse the active control connection's identity.
 	conn.MachineID = controlID
-	ack := &protocol.Packet{Type: protocol.ClipboardPush, Src: controlID}
+	ack := &protocol.Packet{Type: protocol.Clipboard, Src: controlID}
 	ack.SetMachineName(machineName)
 	if err := conn.sendChannelHeader(ack); err != nil {
 		slog.Warn("file channel: could not acknowledge peer",
 			"remote", raw.RemoteAddr(), "err", err)
 		return
+	}
+
+	isPush := first.Type == protocol.ClipboardPush
+	if auth, ok := conn.enc.(*protocol.AuthenticatedStream); ok {
+		// PowerToys 0.103 (PR #52944) half-closes the non-sending direction
+		// after ShakeHand before payload bytes flow.
+		if isPush {
+			if err := auth.CompleteWriting(); err != nil {
+				slog.Warn("file channel: could not complete write half",
+					"remote", raw.RemoteAddr(), "err", err)
+				return
+			}
+		} else {
+			var b [1]byte
+			if n, err := auth.Read(b[:]); n != 0 || err != io.EOF {
+				slog.Warn("file channel: unexpected data after clipboard request",
+					"remote", raw.RemoteAddr(), "n", n, "err", err)
+				return
+			}
+		}
 	}
 
 	slog.Info("inbound file channel accepted",
@@ -146,5 +167,5 @@ func serveFileChannel(raw net.Conn, securityKey, machineName string, activeMachi
 	if err := raw.SetDeadline(time.Time{}); err != nil {
 		slog.Warn("clear file transfer deadline", "err", err)
 	}
-	onFile(conn, first.Type == protocol.ClipboardPush)
+	onFile(conn, isPush)
 }
