@@ -26,16 +26,9 @@
 
 ## What is this?
 
-MWB Linux is a native Linux client that connects to **Microsoft PowerToys Mouse Without Borders** on Windows. Move your mouse to the edge of the screen, and it seamlessly jumps to the other machine — along with your keyboard and clipboard.
+MWB Linux connects your Linux desktop to **Mouse Without Borders** in Microsoft PowerToys.
 
-```mermaid
-flowchart LR
-    A["🐧 <b>Linux PC</b><br/>Mouse · Keyboard"] <-->|" 🖱️ Mouse · ⌨️ Keyboard · 📋 Clipboard "| B["🪟 <b>Windows PC</b><br/>Mouse · Keyboard"]
-```
-
-> Move your mouse to the screen edge — the cursor seamlessly jumps to the other machine.
-
-No extra software needed on Windows beyond PowerToys, which bundles Mouse Without Borders.
+Run `mwb` to control Linux with your Windows mouse and keyboard. Move the pointer across the shared screen edge to switch desktops. With `mwb -bidi`, you can also control Windows from Linux.
 
 ## Features
 
