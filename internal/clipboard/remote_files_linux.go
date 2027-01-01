@@ -3,14 +3,11 @@
 package clipboard
 
 import (
-	"bytes"
-	"context"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -51,12 +48,23 @@ func (m *Manager) HandleFileChannel(r io.Reader, maxSize int64) (*filetransfer.R
 		return res, nil
 	}
 
+	// Record the hash and suppress window BEFORE publishing to the clipboard so
+	// pollClipboard cannot observe the in-flight selection and echo it back to
+	// Windows (either as its file URI text or as a re-sent file).
+	m.mu.Lock()
+	prevHash, prevJustSet := m.lastHash, m.justSet
+	m.lastHash = "file:" + res.Path
+	m.justSet = time.Now()
+	m.mu.Unlock()
+
 	if err := m.setFileClipboard(res.Path); err != nil {
+		m.mu.Lock()
+		m.lastHash, m.justSet = prevHash, prevJustSet
+		m.mu.Unlock()
 		return nil, fmt.Errorf("publish received file to clipboard: %w", err)
 	}
 
 	m.mu.Lock()
-	m.lastHash = "file:" + res.Path
 	m.justSet = time.Now()
 	m.mu.Unlock()
 
@@ -117,8 +125,8 @@ func removeStage(path string) {
 }
 
 // setLocalFileClipboard makes Linux file managers see the staged file as a
-// copied file. xclip remains the X11 selection owner after its parent exits;
-// native Wayland desktops receive the same selection through XWayland.
+// copied file. Uses wl-copy on Wayland sessions when available, falling back
+// to xclip on X11/XWayland.
 func (m *Manager) setLocalFileClipboard(path string) error {
 	abs, err := filepath.Abs(path)
 	if err != nil {
@@ -126,19 +134,7 @@ func (m *Manager) setLocalFileClipboard(path string) error {
 	}
 	target := preferredFileClipboardTarget(os.Getenv("XDG_CURRENT_DESKTOP"))
 	payload := fileClipboardPayload(abs, target)
-
-	ctx, cancel := context.WithTimeout(context.Background(), execTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "xclip", "-selection", "clipboard", "-t", target, "-i")
-	cmd.Env = append(os.Environ(), "DISPLAY="+m.display)
-	cmd.Stdin = bytes.NewBufferString(payload)
-	// Do not use Output/CombinedOutput here. xclip forks a selection-owner
-	// process which keeps inherited output pipes open; waiting for pipe EOF
-	// would turn a successful clipboard set into a timeout.
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("xclip: %w", err)
-	}
-	return nil
+	return m.writeClipboardType(target, []byte(payload))
 }
 
 func preferredFileClipboardTarget(desktop string) string {

@@ -66,19 +66,23 @@ No extra software needed on Windows beyond PowerToys, which bundles Mouse Withou
 If Windows runs PowerToys 0.100.2 or older, add `legacy_crypto = true` to
 `~/.config/mwb/config.toml` before upgrading. Keep your existing security key.
 
-### One-Line Install (Ubuntu/Debian)
+### One-Line Install (Ubuntu/Debian/Fedora)
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/lucky-verma/mwb-linux/main/scripts/install.sh | sudo bash
 ```
 
-### From .deb Package
+### From .deb / .rpm Package
 
-Download the versioned `.deb` for your architecture from
+Download the versioned package for your architecture from
 [Releases](https://github.com/lucky-verma/mwb-linux/releases), then install it:
 
 ```bash
+# Ubuntu / Debian
 sudo dpkg -i mwb-linux_*_amd64.deb
+
+# Fedora / RHEL
+sudo dnf install ./mwb-linux-*.rpm
 
 # Add yourself to the input group
 sudo usermod -aG input $USER
@@ -93,7 +97,10 @@ chmod +x mwb-linux-amd64
 sudo mv mwb-linux-amd64 /usr/local/bin/mwb
 
 # Install dependencies
-sudo apt install xdotool xclip
+# Ubuntu / Debian:
+sudo apt install xdotool xclip wl-clipboard
+# Fedora:
+sudo dnf install xdotool xclip xrandr wl-clipboard
 
 # Setup permissions
 sudo bash -c 'modprobe uinput && echo uinput > /etc/modules-load.d/uinput.conf'

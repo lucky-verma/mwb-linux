@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/lucky-verma/mwb-linux/internal/filetransfer"
+	"github.com/lucky-verma/mwb-linux/internal/protocol"
 )
 
 // fileWriteIdleTimeout bounds a single write to the file channel.
@@ -35,6 +36,10 @@ func (iw *idleWriter) Write(p []byte) (int, error) {
 	}
 	return iw.w.Write(p)
 }
+
+type unpaddedIdleWriter struct{ idleWriter }
+
+func (unpaddedIdleWriter) NoPadding() {}
 
 // FileSender copies locally copied files to the peer. It uses the control
 // connection's identity and key, but dials the peer's base/clipboard port and
@@ -79,6 +84,18 @@ func (fs FileSender) Send(paths []string) error {
 	// control-channel ByeBye packet, which is not part of this stream.
 	defer func() { _ = conn.raw.Close() }()
 
-	w := &idleWriter{conn: conn.raw, w: conn.enc, timeout: fileWriteIdleTimeout}
-	return filetransfer.Send(w, path, fs.MaxSize)
+	var w io.Writer
+	iw := idleWriter{conn: conn.raw, w: conn.enc, timeout: fileWriteIdleTimeout}
+	if _, ok := conn.enc.(interface{ NoPadding() }); ok {
+		w = &unpaddedIdleWriter{iw}
+	} else {
+		w = &iw
+	}
+	if err := filetransfer.Send(w, path, fs.MaxSize); err != nil {
+		return err
+	}
+	if auth, ok := conn.enc.(*protocol.AuthenticatedStream); ok {
+		_ = auth.CompleteWriting()
+	}
+	return nil
 }

@@ -41,8 +41,15 @@ else
 fi
 
 echo "[1/6] Installing dependencies..."
-apt-get update -qq
-apt-get install -y -qq ca-certificates curl xdotool xclip x11-xserver-utils > /dev/null
+if command -v apt-get >/dev/null 2>&1; then
+    apt-get update -qq
+    apt-get install -y -qq ca-certificates curl xdotool xclip x11-xserver-utils wl-clipboard > /dev/null
+elif command -v dnf >/dev/null 2>&1; then
+    dnf install -y -q ca-certificates curl xdotool xclip xrandr wl-clipboard > /dev/null
+else
+    echo "Unsupported package manager. Please install manually: ca-certificates curl xdotool xclip xrandr wl-clipboard"
+    exit 1
+fi
 echo "  Done."
 
 echo "[2/6] Configuring input permissions..."
@@ -72,6 +79,9 @@ TMP_FILE="$(mktemp)"
 trap 'rm -f "${TMP_FILE}"' EXIT
 curl -fsSL "${DOWNLOAD_URL}" -o "${TMP_FILE}"
 install -D -m 755 "${TMP_FILE}" "${INSTALL_DIR}/${BINARY_NAME}"
+if command -v restorecon >/dev/null 2>&1; then
+    restorecon -F "${INSTALL_DIR}/${BINARY_NAME}" 2>/dev/null || true
+fi
 echo "  Installed to ${INSTALL_DIR}/${BINARY_NAME}"
 
 echo "[5/6] Creating config template..."

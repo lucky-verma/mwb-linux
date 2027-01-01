@@ -26,14 +26,14 @@ const (
 // Conn represents an established, encrypted MWB connection.
 type Conn struct {
 	raw        net.Conn
-	enc        *protocol.EncryptWriter
-	dec        *protocol.DecryptReader
+	enc        io.Writer
+	dec        io.Reader
 	magic      uint32
 	MachineID  uint32
 	RemoteID   uint32
 	LocalName  string
 	RemoteName string
-	sendMu     sync.Mutex // guards enc.Write — CBC mode is not goroutine-safe
+	sendMu     sync.Mutex // guards enc.Write — stream writers are not goroutine-safe
 }
 
 // PowerToys pairs sockets by machine ID and deduplicates packets across sockets.
@@ -158,6 +158,10 @@ func newDecryptReader(r io.Reader, securityKey string) (*protocol.DecryptReader,
 // on the adjacent clipboard port: it sends a raw Clipboard/ClipboardPush DATA
 // struct where the control channel sends a stamped Handshake packet.
 func newSecureStream(raw net.Conn, securityKey, machineName string, timeout time.Duration) (*Conn, error) {
+	return newSecureStreamWithRole(raw, securityKey, machineName, timeout, true, false)
+}
+
+func newSecureStreamWithRole(raw net.Conn, securityKey, machineName string, timeout time.Duration, isClient, isClipboard bool) (*Conn, error) {
 	if timeout <= 0 {
 		timeout = handshakeTimeout
 	}
@@ -176,32 +180,40 @@ func newSecureStream(raw net.Conn, securityKey, machineName string, timeout time
 		_ = tc.SetReadBuffer(320 * 1024)
 	}
 
-	// Send side first, receive side second. PowerToys builds its encrypted and
-	// decrypted streams lazily, so it may well read before it writes: if we
-	// blocked on its header before flushing our own, both ends would sit
-	// waiting for the other to speak first. The order is harmless in legacy
-	// mode, where neither side sends a header at all.
-	enc, err := newEncryptWriter(raw, securityKey)
-	if err != nil {
-		return nil, fmt.Errorf("encrypt stream: %w", err)
-	}
-
-	// IV exchange: send random 16-byte block, read peer's random block
-	ranData := make([]byte, 16)
+	var (
+		enc     io.Writer
+		dec     io.Reader
+		ranData = make([]byte, 16)
+	)
 	if _, err := rand.Read(ranData); err != nil {
 		return nil, fmt.Errorf("rand: %w", err)
 	}
-	if _, err := enc.Write(ranData); err != nil {
-		return nil, fmt.Errorf("send IV block: %w", err)
-	}
 
-	dec, err := newDecryptReader(raw, securityKey)
-	if err != nil {
-		return nil, fmt.Errorf("decrypt stream: %w", err)
-	}
-	peerRan := make([]byte, 16)
-	if _, err := io.ReadFull(dec, peerRan); err != nil {
-		return nil, fmt.Errorf("read IV block: %w", err)
+	if legacyCrypto.Load() {
+		// Pre-0.101 AES-256-CBC stream with fixed salt/IV and 16-byte IV block exchange.
+		ew, err := newEncryptWriter(raw, securityKey)
+		if err != nil {
+			return nil, fmt.Errorf("encrypt stream: %w", err)
+		}
+		if _, err := ew.Write(ranData); err != nil {
+			return nil, fmt.Errorf("send IV block: %w", err)
+		}
+		dr, err := newDecryptReader(raw, securityKey)
+		if err != nil {
+			return nil, fmt.Errorf("decrypt stream: %w", err)
+		}
+		peerRan := make([]byte, 16)
+		if _, err := io.ReadFull(dr, peerRan); err != nil {
+			return nil, fmt.Errorf("read IV block: %w", err)
+		}
+		enc, dec = ew, dr
+	} else {
+		// PowerToys 0.103+ (PR #52944) AES-256-GCM AuthenticatedStream ("MWB\x01").
+		stream, err := protocol.OpenAuthenticatedStream(raw, isClient, isClipboard, securityKey)
+		if err != nil {
+			return nil, fmt.Errorf("authenticated stream: %w", err)
+		}
+		enc, dec = stream, stream
 	}
 
 	// Keep the same identity across inbound/outbound races and reconnects.
@@ -232,7 +244,7 @@ func newSecureStream(raw net.Conn, securityKey, machineName string, timeout time
 // setupConn establishes the control connection: secure stream, then handshake.
 // Outbound connections always take this path.
 func setupConn(raw net.Conn, securityKey, machineName string, timeout time.Duration) (*Conn, error) {
-	c, err := newSecureStream(raw, securityKey, machineName, timeout)
+	c, err := newSecureStreamWithRole(raw, securityKey, machineName, timeout, true, false)
 	if err != nil {
 		return nil, err
 	}
@@ -518,7 +530,7 @@ func ListenAndAccept(port int, securityKey, machineName, allowedHost string, onF
 
 				slog.Info("incoming connection", "remote", raw.RemoteAddr())
 
-				conn, err := newSecureStream(raw, securityKey, machineName, handshakeTimeout)
+				conn, err := newSecureStreamWithRole(raw, securityKey, machineName, handshakeTimeout, false, false)
 				if err != nil {
 					slog.Error("incoming stream setup failed", "remote", raw.RemoteAddr(), "err", err)
 					_ = raw.Close()
@@ -584,6 +596,38 @@ func ListenAndAccept(port int, securityKey, machineName, allowedHost string, onF
 }
 
 func (c *Conn) doHandshake(machineName string, first *protocol.Packet) error {
+	if !legacyCrypto.Load() {
+		// PowerToys 0.103+ (PR #52944): once AuthenticatedStream is open,
+		// both peers exchange a single Handshake identification packet and
+		// proceed directly without HandshakeAck.
+		hs := &protocol.Packet{
+			Type: protocol.Handshake,
+			Src:  c.MachineID,
+		}
+		hs.SetMachineName(machineName)
+		if err := c.SendPacket(hs); err != nil {
+			return fmt.Errorf("send handshake: %w", err)
+		}
+		peer := first
+		if peer == nil {
+			var err error
+			peer, err = c.RecvPacket()
+			if err != nil {
+				return fmt.Errorf("recv handshake: %w", err)
+			}
+		}
+		if peer.Type != protocol.Handshake ||
+			peer.Src == 0 || peer.Src == protocol.IDAll ||
+			peer.MachineName() == "" {
+			return fmt.Errorf("invalid handshake identification: type=%d src=%d name=%q",
+				peer.Type, peer.Src, peer.MachineName())
+		}
+		c.RemoteName = peer.MachineName()
+		c.RemoteID = peer.Src
+		slog.Info("handshake complete", "remote", c.RemoteName, "remoteID", c.RemoteID)
+		return nil
+	}
+
 	hs := &protocol.Packet{
 		Type: protocol.Handshake,
 		ID:   1,
@@ -798,7 +842,7 @@ func DialFile(addr, securityKey, machineName string, machineID uint32, timeout t
 		return nil, fmt.Errorf("dial file channel: %w", err)
 	}
 
-	c, err := newSecureStream(raw, securityKey, machineName, timeout)
+	c, err := newSecureStreamWithRole(raw, securityKey, machineName, timeout, true, true)
 	if err != nil {
 		_ = raw.Close()
 		return nil, err
@@ -832,6 +876,15 @@ func DialFile(addr, securityKey, machineName string, machineID uint32, timeout t
 	if reply.Type != protocol.Clipboard && reply.Type != protocol.ClipboardPush {
 		_ = raw.Close()
 		return nil, fmt.Errorf("receive file channel header: unexpected type %d", reply.Type)
+	}
+	if auth, ok := c.dec.(*protocol.AuthenticatedStream); ok {
+		// PowerToys 0.103 (PR #52944): the receiver sends a zero-length record
+		// after ShakeHand to confirm it will not send payload bytes.
+		var b [1]byte
+		if n, err := auth.Read(b[:]); n != 0 || err != io.EOF {
+			_ = raw.Close()
+			return nil, fmt.Errorf("expected EOF after file channel header: n=%d err=%v", n, err)
+		}
 	}
 	c.RemoteName = reply.MachineName()
 	c.RemoteID = reply.Src

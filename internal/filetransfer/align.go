@@ -20,6 +20,11 @@ const blockSize = 16
 // copyBufSize is a multiple of blockSize so every read stays aligned.
 const copyBufSize = 64 * 1024
 
+// unpaddedStream is implemented by exact-length AEAD streams such as
+// PowerToys 0.103's AuthenticatedStream (AES-256-GCM), which must not receive
+// or expect 16-byte AES-CBC tail padding.
+type unpaddedStream interface{ NoPadding() }
+
 // alignedLen rounds n up to a whole number of blocks.
 func alignedLen(n int64) int64 {
 	if n <= 0 {
@@ -29,8 +34,12 @@ func alignedLen(n int64) int64 {
 }
 
 // writeAligned copies size bytes from r to w, zero-filling the final block so
-// the transport only ever sees whole blocks.
+// raw AES-CBC transports only ever see whole blocks. Exact-length AEAD streams
+// receive the declared byte count with no padding.
 func writeAligned(w io.Writer, r io.Reader, size int64) (int64, error) {
+	if _, ok := w.(unpaddedStream); ok {
+		return io.CopyN(w, r, size)
+	}
 	buf := make([]byte, copyBufSize)
 	var sent int64
 
@@ -57,8 +66,16 @@ func writeAligned(w io.Writer, r io.Reader, size int64) (int64, error) {
 }
 
 // readAligned reads alignedLen(size) bytes from r and writes the first size of
-// them to w, discarding the sender's zero padding.
+// them to w, discarding the sender's zero padding on raw AES-CBC streams.
+// Exact-length AEAD streams read exactly size bytes.
 func readAligned(w io.Writer, r io.Reader, size int64) (int64, error) {
+	if _, ok := r.(unpaddedStream); ok {
+		n, err := io.CopyN(w, r, size)
+		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+			return n, fmt.Errorf("%w: got %d of %d bytes", ErrShortBody, n, size)
+		}
+		return n, err
+	}
 	buf := make([]byte, copyBufSize)
 	var consumed, written int64
 	total := alignedLen(size)

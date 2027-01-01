@@ -267,3 +267,42 @@ func TestValidateRestart(t *testing.T) {
 		}
 	}
 }
+
+func TestPackageOwner_DpkgAndRPM(t *testing.T) {
+	t.Run("dpkg", func(t *testing.T) {
+		dir := t.TempDir()
+		dpkg := filepath.Join(dir, "dpkg-query")
+		if err := os.WriteFile(dpkg, []byte("#!/bin/sh\necho 'mwb-linux: /usr/local/bin/mwb'\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", dir)
+
+		pkg, mgr, ok := packageOwner(context.Background(), "/usr/local/bin/mwb")
+		if !ok || pkg != "mwb-linux" || mgr != "dpkg" {
+			t.Fatalf("got (%q, %q, %v), want (\"mwb-linux\", \"dpkg\", true)", pkg, mgr, ok)
+		}
+	})
+
+	t.Run("rpm", func(t *testing.T) {
+		dir := t.TempDir()
+		rpm := filepath.Join(dir, "rpm")
+		if err := os.WriteFile(rpm, []byte("#!/bin/sh\nprintf 'mwb-linux'\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", dir)
+
+		pkg, mgr, ok := packageOwner(context.Background(), "/usr/local/bin/mwb")
+		if !ok || pkg != "mwb-linux" || mgr != "rpm" {
+			t.Fatalf("got (%q, %q, %v), want (\"mwb-linux\", \"rpm\", true)", pkg, mgr, ok)
+		}
+	})
+
+	t.Run("unowned", func(t *testing.T) {
+		dir := t.TempDir()
+		t.Setenv("PATH", dir)
+
+		if pkg, mgr, ok := packageOwner(context.Background(), "/usr/local/bin/mwb"); ok {
+			t.Fatalf("expected unowned, got (%q, %q, %v)", pkg, mgr, ok)
+		}
+	})
+}

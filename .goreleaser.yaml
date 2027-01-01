@@ -67,6 +67,43 @@ nfpms:
     scripts:
       postinstall: ./packaging/postinstall.sh
 
+  - id: mwb-rpm
+    ids:
+      - mwb
+    package_name: mwb-linux
+    file_name_template: "mwb-linux-{{ .Version }}-{{ .Arch }}"
+    vendor: Lucky Verma
+    homepage: https://github.com/lucky-verma/mwb-linux
+    maintainer: Lucky Verma <lucky-verma@users.noreply.github.com>
+    description: |-
+      Mouse Without Borders for Linux.
+      Share keyboard, mouse, and clipboard seamlessly between Linux and
+      Windows machines running Microsoft PowerToys Mouse Without Borders.
+    license: MIT
+    section: utils
+    priority: optional
+    formats:
+      - rpm
+    bindir: /usr/local/bin
+    dependencies:
+      - xdotool
+      - xclip
+      - xrandr
+      - wl-clipboard
+    contents:
+      - src: ./packaging/mwb.service
+        dst: /usr/lib/systemd/user/mwb.service
+      - src: ./packaging/99-mwb.rules
+        dst: /etc/udev/rules.d/99-mwb-uinput.rules
+      - src: ./packaging/99-mwb-libinput.rules
+        dst: /etc/udev/rules.d/99-mwb-libinput.rules
+      - src: ./README.md
+        dst: /usr/share/doc/mwb-linux/README.md
+      - src: ./LICENSE
+        dst: /usr/share/doc/mwb-linux/LICENSE
+    scripts:
+      postinstall: ./packaging/postinstall.sh
+
 checksum:
   name_template: "checksums.txt"
 
