@@ -13,7 +13,10 @@ cd mwb-linux
 # https://go.dev/dl/
 
 # Install dev dependencies
+# Ubuntu / Debian:
 sudo apt install xdotool xclip
+# Fedora:
+sudo dnf install xdotool xclip xrandr
 
 # Build
 make build

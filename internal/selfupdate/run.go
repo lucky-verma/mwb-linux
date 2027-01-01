@@ -14,7 +14,7 @@ import (
 )
 
 // probeTimeout bounds the local helper commands used to describe the install:
-// neither dpkg-query nor systemctl should ever hang an update.
+// neither dpkg-query, rpm, nor systemctl should ever hang an update.
 const probeTimeout = 5 * time.Second
 
 // unitName is the systemd user unit shipped by the installers.
@@ -68,9 +68,9 @@ func Run(ctx context.Context, opts Options) error {
 		return nil
 	}
 
-	// An apt-installed binary belongs to dpkg. Overwriting it behind the package
-	// manager's back leaves the two disagreeing, and the next apt operation would
-	// silently revert the update.
+	// A package-managed binary belongs to dpkg or rpm. Overwriting it behind the
+	// package manager's back leaves the two disagreeing, and the next package
+	// operation would silently revert the update.
 	exePath, err := os.Executable()
 	if err != nil {
 		return fmt.Errorf("locate running binary: %w", err)
@@ -78,15 +78,20 @@ func Run(ctx context.Context, opts Options) error {
 	if exePath, err = filepath.EvalSymlinks(exePath); err != nil {
 		return fmt.Errorf("resolve running binary: %w", err)
 	}
-	if pkg, managed := packageOwner(ctx, exePath); managed {
-		// No APT repository publishes this project, so `apt install --only-upgrade`
-		// would report the package is already the newest version. Point at the
-		// release artifact, which is the only path that actually upgrades a
-		// dpkg-managed install.
-		say("\n%s is managed by the %q package, so it is not replaced here.\n", exePath, pkg)
-		say("Download the %s .deb and install it with dpkg, which keeps dpkg in sync:\n\n", rel.Version)
-		say("    https://github.com/%s/releases/latest\n", Repo)
-		say("    sudo dpkg -i %s_*.deb\n", pkg)
+	if pkg, mgr, managed := packageOwner(ctx, exePath); managed {
+		// No APT/RPM repository publishes this project, so a repo upgrade would
+		// not find the release. Point at the release artifact, which keeps the
+		// package manager in sync.
+		say("\n%s is managed by the %q package (%s), so it is not replaced here.\n", exePath, pkg, mgr)
+		if mgr == "rpm" {
+			say("Download the %s .rpm and install it with dnf, which keeps rpm in sync:\n\n", rel.Version)
+			say("    https://github.com/%s/releases/latest\n", Repo)
+			say("    sudo dnf install ./%s-*.rpm\n", pkg)
+		} else {
+			say("Download the %s .deb and install it with dpkg, which keeps dpkg in sync:\n\n", rel.Version)
+			say("    https://github.com/%s/releases/latest\n", Repo)
+			say("    sudo dpkg -i %s_*.deb\n", pkg)
+		}
 		return nil
 	}
 
@@ -242,23 +247,29 @@ func checkWritable(exePath string) error {
 	return fmt.Errorf("cannot write to %s: %w", dir, err)
 }
 
-// packageOwner reports the dpkg package owning path, if any.
-func packageOwner(ctx context.Context, path string) (string, bool) {
-	dpkg, err := exec.LookPath("dpkg-query")
-	if err != nil {
-		return "", false
+// packageOwner reports the dpkg or rpm package owning path, if any.
+func packageOwner(ctx context.Context, path string) (pkg, mgr string, ok bool) {
+	if dpkg, err := exec.LookPath("dpkg-query"); err == nil {
+		pctx, cancel := context.WithTimeout(ctx, probeTimeout)
+		out, err := exec.CommandContext(pctx, dpkg, "-S", path).Output()
+		cancel()
+		if err == nil {
+			if name, _, found := strings.Cut(string(out), ":"); found && strings.TrimSpace(name) != "" {
+				return strings.TrimSpace(name), "dpkg", true
+			}
+		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, dpkg, "-S", path).Output()
-	if err != nil {
-		return "", false // not owned by any package
+	if rpm, err := exec.LookPath("rpm"); err == nil {
+		pctx, cancel := context.WithTimeout(ctx, probeTimeout)
+		out, err := exec.CommandContext(pctx, rpm, "-qf", "--queryformat", "%{NAME}", path).Output()
+		cancel()
+		if err == nil {
+			if name := strings.TrimSpace(string(out)); name != "" {
+				return name, "rpm", true
+			}
+		}
 	}
-	name, _, found := strings.Cut(string(out), ":")
-	if !found || strings.TrimSpace(name) == "" {
-		return "", false
-	}
-	return strings.TrimSpace(name), true
+	return "", "", false
 }
 
 // runningUnit reports the systemd user unit if one is active.
